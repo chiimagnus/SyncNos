@@ -2569,6 +2569,76 @@ describe('ChatGPT paged API transport', () => {
     await expect(result.verifyCurrent()).rejects.toMatchObject({ code: 'chatgpt_api_conversation_changed' });
   });
 
+  it('rejects changes to the same head message identity, attachments and reference metadata', async () => {
+    const initial = message({
+      id: 'assistant-head',
+      role: 'assistant',
+      channel: 'final',
+      parts: ['Answer citereference'],
+      contentReferences: [
+        { type: 'grouped_webpages', matched_text: 'citereference', alt: '[Source](https://example.com/source)' },
+      ],
+      parent: 'user-2',
+      turnId: 'execution',
+      status: 'finished_successfully',
+      attachments: [
+        { id: 'file-a', name: 'report.pdf', mime_type: 'application/pdf', download_url: 'https://example.com/a' },
+      ],
+    });
+    const page = responsePage([newer[0]!, initial], false, true);
+    let head = structuredClone(initial);
+    const requestPage = vi.fn(async ({ numTurns }: { numTurns: number }) =>
+      numTurns === 1 ? { conversation_id: 'conversation-1', current_node: initial.id, messages: [head] } : page,
+    );
+    const result = await captureCurrentChatgptConversationViaApi({ readCurrentUrl: () => base, requestPage });
+    expect(result.snapshot.captureMeta.completeness).toBe('complete');
+    head.metadata.attachments![0].download_url = 'https://example.com/b';
+    await expect(result.verifyCurrent()).resolves.toBeUndefined();
+
+    for (const change of [
+      (node: any) => {
+        node.author.role = 'tool';
+      },
+      (node: any) => {
+        node.recipient = 'tool';
+      },
+      (node: any) => {
+        node.channel = 'commentary';
+      },
+      (node: any) => {
+        node.metadata.turn_id = 'another-execution';
+      },
+      (node: any) => {
+        node.metadata.is_visually_hidden_from_conversation = true;
+      },
+      (node: any) => {
+        node.metadata.image_gen_title = 'Generated image';
+      },
+      (node: any) => {
+        node.metadata.attachments[0].id = 'file-b';
+      },
+      (node: any) => {
+        node.metadata.attachments[0].name = 'different.pdf';
+      },
+      (node: any) => {
+        node.metadata.attachments[0].mime_type = 'application/zip';
+      },
+      (node: any) => {
+        node.metadata.content_references = [
+          {
+            type: 'grouped_webpages',
+            matched_text: 'citereference',
+            alt: '[Changed source](https://example.com/changed)',
+          },
+        ];
+      },
+    ]) {
+      head = structuredClone(initial);
+      change(head);
+      await expect(result.verifyCurrent()).rejects.toMatchObject({ code: 'chatgpt_api_conversation_changed' });
+    }
+  });
+
   it('completes when pagination reaches history end even if parent links are missing', async () => {
     const history = structuredClone([...older, ...newer]);
     history[1]!.metadata.parent_id = 'node-not-returned';

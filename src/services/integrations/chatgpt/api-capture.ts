@@ -61,13 +61,34 @@ async function requestPageWithRetry(
   }
 }
 
+function attachmentIdentity(attachments: any): unknown {
+  return Array.isArray(attachments)
+    ? attachments.map((attachment: any) => [
+        String(attachment?.id || ''),
+        String(attachment?.name || ''),
+        String(attachment?.mime_type || ''),
+      ])
+    : attachments == null
+      ? []
+      : null;
+}
+
 function currentNodeSignature(message: any): string {
+  const metadata = message?.metadata;
   return JSON.stringify([
+    message?.author?.role,
+    message?.recipient,
+    message?.channel,
     message?.content,
     message?.status,
     message?.end_turn,
-    message?.metadata?.is_complete,
-    message?.metadata?.parent_id,
+    metadata?.is_complete,
+    metadata?.parent_id,
+    metadata?.turn_id,
+    metadata?.is_visually_hidden_from_conversation === true,
+    metadata?.image_gen_title,
+    attachmentIdentity(metadata?.attachments),
+    metadata?.content_references,
   ]);
 }
 
@@ -86,13 +107,7 @@ async function userSignature(markdown: string, rawUser: any): Promise<string> {
       ]
     : [String(content?.content_type || ''), content?.text || content?.content || ''];
   const parentId = typeof rawUser?.metadata?.parent_id === 'string' ? rawUser.metadata.parent_id : '';
-  const attachments = Array.isArray(rawUser?.metadata?.attachments)
-    ? rawUser.metadata.attachments.map((attachment: any) => [
-        String(attachment?.id || ''),
-        String(attachment?.name || ''),
-        String(attachment?.mime_type || ''),
-      ])
-    : [];
+  const attachments = attachmentIdentity(rawUser?.metadata?.attachments);
   // A projection change invalidates older checkpoints so the next full capture can reconcile historical keys.
   const bytes = new TextEncoder().encode(
     JSON.stringify(['message-boundary-v2', markdown, rawContent, parentId, attachments]),
