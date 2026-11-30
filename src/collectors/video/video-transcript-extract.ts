@@ -1,4 +1,4 @@
-import { listVideoInterceptedResponses, requestVideoPageMeta } from '@collectors/video/video-bridge-store';
+import { requestVideoPageMeta } from '@collectors/video/video-bridge-store';
 import {
   parseBilibiliPlayerStateJson,
   parseBilibiliSubtitleJson,
@@ -11,12 +11,12 @@ import {
 } from '@collectors/video/video-transcript-parse';
 import { canonicalizeVideoUrl, detectSupportedVideoPagePlatform } from '@services/url-cleaning/video-url';
 import {
-  classifyVideoResponseUrl,
+  bilibiliPlayerResponseKey,
+  youtubeSubtitleResponseKey,
   type VideoChapter,
   type VideoPageMetaCandidate,
   type VideoPageMetaCandidates,
   type VideoPlatform,
-  type VideoResponseKind,
   type VideoSubtitleStatus,
 } from '@services/shared/video-capture';
 
@@ -36,8 +36,6 @@ type VideoTranscriptExtraction = {
   chapters: VideoChapter[] | null;
   subtitleStatus: VideoSubtitleStatus;
 };
-
-type InterceptedResponse = ReturnType<typeof listVideoInterceptedResponses>[number];
 
 function normalizeText(value: unknown): string {
   return String(value ?? '')
@@ -63,38 +61,34 @@ function selectMetaCandidate(
   return null;
 }
 
-async function collectPageContext(): Promise<{
-  meta: VideoTranscriptMeta;
-  activeSubtitleLanguage: string;
-}> {
-  const href = String(location.href || '');
-  const platform = detectSupportedVideoPagePlatform(href);
-  if (!platform) throw new Error('unsupported video page');
-  const canonical = canonicalizeVideoUrl(href);
-  const candidates = await requestVideoPageMeta();
-  const candidate = selectMetaCandidate(candidates, canonical);
+const PLAYER_READY_TIMEOUT_MS = 5_000;
+const PLAYER_READY_POLL_MS = 150;
 
-  return {
-    meta: {
-      platform,
-      url: canonical,
-      title: normalizeText(candidate?.title),
-      author: normalizeText(candidate?.author),
-      description: normalizeText(candidate?.description),
-      durationSeconds: normalizeDuration(candidate?.durationSeconds),
-      thumbnailUrl: normalizeText(candidate?.thumbnailUrl),
-    },
-    activeSubtitleLanguage: normalizeText(candidates?.activeSubtitleLanguage),
-  };
+function assertCurrentVideo(url: string) {
+  if (canonicalizeVideoUrl(location.href) !== url) {
+    throw Object.assign(new Error('Capture target changed'), { code: 'CAPTURE_TARGET_CHANGED' });
+  }
 }
 
-function listCurrentResponses(currentUrl: string, kind: VideoResponseKind): InterceptedResponse[] {
-  return listVideoInterceptedResponses()
-    .filter((item) => {
-      if (classifyVideoResponseUrl(item.url) !== kind) return false;
-      return canonicalizeVideoUrl(item.pageUrl) === currentUrl;
-    })
-    .reverse();
+async function collectPageContext(platform: VideoPlatform, url: string) {
+  const candidates = await requestVideoPageMeta();
+  assertCurrentVideo(url);
+  const candidate = selectMetaCandidate(candidates, url);
+  const meta: VideoTranscriptMeta = {
+    platform,
+    url,
+    title: normalizeText(candidate?.title),
+    author: normalizeText(candidate?.author),
+    description: normalizeText(candidate?.description),
+    durationSeconds: normalizeDuration(candidate?.durationSeconds),
+    thumbnailUrl: normalizeText(candidate?.thumbnailUrl),
+  };
+  return {
+    meta,
+    candidate,
+    selection: candidate ? (candidates?.subtitleSelection ?? null) : null,
+    response: candidates?.response,
+  };
 }
 
 function parseYoutubeBody(bodyText: string): TranscriptCue[] {
@@ -106,14 +100,29 @@ function parseYoutubeBody(bodyText: string): TranscriptCue[] {
   return [];
 }
 
-function currentBilibiliPlayerState(currentUrl: string): BilibiliPlayerState | null {
-  const response = listCurrentResponses(currentUrl, 'bilibili-player')[0];
-  return response ? parseBilibiliPlayerStateJson(response.bodyText) : null;
+async function readBilibiliPlayerState(url: string, cid: string): Promise<BilibiliPlayerState | null> {
+  const bvid = new URL(url).pathname.match(/^\/video\/(BV[0-9A-Za-z]+)\/$/)?.[1];
+  if (!bvid || !bilibiliPlayerResponseKey(cid)) return null;
+  const endpoint = new URL('https://api.bilibili.com/x/player/wbi/v2');
+  endpoint.searchParams.set('bvid', bvid);
+  endpoint.searchParams.set('cid', cid);
+  try {
+    const response = await fetch(endpoint.toString(), {
+      credentials: 'include',
+      cache: 'no-store',
+      redirect: 'error',
+      signal: AbortSignal.timeout(8_000),
+    });
+    return response.ok ? parseBilibiliPlayerStateJson(await response.text()) : null;
+  } catch (_error) {
+    return null;
+  }
 }
 
 function resolveBilibiliSubtitleUrl(raw: string): string {
   try {
     const url = new URL(raw, 'https://www.bilibili.com/');
+    if (url.protocol !== 'https:' || url.username || url.password || url.port) return '';
     const host = url.hostname.toLowerCase();
     const path = url.pathname.toLowerCase();
     if (host !== 'hdslb.com' && !host.endsWith('.hdslb.com')) return '';
@@ -128,7 +137,7 @@ async function fetchBilibiliSubtitle(track: BilibiliSubtitleTrack): Promise<Tran
   const url = resolveBilibiliSubtitleUrl(track.url);
   if (!url) return [];
   try {
-    const response = await fetch(url, { credentials: 'omit' });
+    const response = await fetch(url, { credentials: 'omit', redirect: 'error', signal: AbortSignal.timeout(8_000) });
     if (!response.ok) return [];
     return parseBilibiliSubtitleJson(await response.text());
   } catch (_error) {
@@ -136,42 +145,79 @@ async function fetchBilibiliSubtitle(track: BilibiliSubtitleTrack): Promise<Tran
   }
 }
 
-async function extractBilibiliTranscript(
-  playerState: BilibiliPlayerState | null,
-  activeSubtitleLanguage: string,
-): Promise<{ cues: TranscriptCue[]; subtitleStatus: VideoSubtitleStatus }> {
-  const tracks = playerState?.subtitleTracks ?? null;
-  if (!activeSubtitleLanguage) {
-    return { cues: [], subtitleStatus: tracks?.length === 0 ? 'empty' : 'off' };
-  }
-
-  const track = tracks?.find((item) => item.language === activeSubtitleLanguage);
-  if (!track) return { cues: [], subtitleStatus: 'unavailable' };
-
-  const cues = await fetchBilibiliSubtitle(track);
-  return { cues, subtitleStatus: cues.length ? 'ok' : 'unavailable' };
-}
-
 export async function extractVideoTranscriptFromCurrentPage(): Promise<VideoTranscriptExtraction> {
-  const { meta, activeSubtitleLanguage } = await collectPageContext();
+  const href = String(location.href || '');
+  const platform = detectSupportedVideoPagePlatform(href);
+  if (!platform) throw new Error('unsupported video page');
+  const url = canonicalizeVideoUrl(href);
+  const deadline = Date.now() + PLAYER_READY_TIMEOUT_MS;
+  let refreshed: { cid: string; state: BilibiliPlayerState | null } | undefined;
 
-  if (meta.platform === 'youtube') {
-    const response = listCurrentResponses(meta.url, 'youtube-timedtext')[0];
-    const cues = response ? parseYoutubeBody(response.bodyText) : [];
-    return {
+  // Wait only for missing player evidence, never for an arbitrary delay on a ready video.
+  for (;;) {
+    const { meta, candidate, selection, response } = await collectPageContext(platform, url);
+    const expired = Date.now() >= deadline;
+    const cid = candidate?.bilibiliCid || '';
+    const observed =
+      platform === 'bilibili' && response?.key === bilibiliPlayerResponseKey(cid)
+        ? parseBilibiliPlayerStateJson(response.bodyText)
+        : null;
+    const playerState = refreshed?.cid === cid ? (refreshed.state ?? observed) : observed;
+    const chapters = playerState?.chapters ?? null;
+    const result = (subtitleStatus: VideoSubtitleStatus, cues: TranscriptCue[] = []): VideoTranscriptExtraction => ({
       meta,
       cues,
-      chapters: null,
-      subtitleStatus: cues.length ? 'ok' : response ? 'unavailable' : 'off',
-    };
-  }
+      chapters,
+      subtitleStatus,
+    });
 
-  const playerState = currentBilibiliPlayerState(meta.url);
-  const transcript = await extractBilibiliTranscript(playerState, activeSubtitleLanguage);
-  return {
-    meta,
-    cues: transcript.cues,
-    chapters: playerState?.chapters ?? null,
-    subtitleStatus: transcript.subtitleStatus,
-  };
+    if (candidate) {
+      if (platform === 'youtube') {
+        if (selection?.state === 'off') return result('off');
+        if (selection?.state === 'on') {
+          const key = youtubeSubtitleResponseKey(new URL(url).searchParams.get('v') || '', selection);
+          if (response?.key === key) {
+            const cues = parseYoutubeBody(response.bodyText);
+            return result(cues.length ? 'ok' : 'unavailable', cues);
+          }
+        }
+      } else {
+        const tracks = playerState?.subtitleTracks;
+        if (tracks?.length === 0 && selection?.state !== 'on') return result('empty');
+        if (selection?.state === 'off' && playerState) return result('off');
+        if (selection?.state === 'on') {
+          const track = tracks?.find((item) => item.language === selection.language);
+          if (track) {
+            const cues = await fetchBilibiliSubtitle(track);
+            const latest = await collectPageContext(platform, url);
+            if (
+              latest.candidate?.bilibiliCid !== cid ||
+              latest.selection?.state !== 'on' ||
+              latest.selection.language !== selection.language
+            ) {
+              return { ...result('unavailable'), meta: latest.meta, chapters: null };
+            }
+            if (cues.length) return result('ok', cues);
+            // A signed subtitle URL can expire while a page remains open. Read the current index once.
+            if (refreshed || !resolveBilibiliSubtitleUrl(track.url)) return result('unavailable');
+          }
+        }
+        if (cid && !refreshed && (selection?.state === 'on' || (!playerState && (selection || expired)))) {
+          refreshed = { cid, state: await readBilibiliPlayerState(url, cid) };
+          assertCurrentVideo(url);
+          continue;
+        }
+        if (selection?.state === 'off' && (refreshed?.cid === cid || expired)) return result('off');
+        if (selection?.state === 'on' && refreshed) return result('unavailable');
+      }
+      if (expired) return result('unavailable');
+    } else if (expired) {
+      throw new Error('Video metadata unavailable');
+    }
+
+    await new Promise<void>((resolve) =>
+      setTimeout(resolve, Math.min(PLAYER_READY_POLL_MS, Math.max(0, deadline - Date.now()))),
+    );
+    assertCurrentVideo(url);
+  }
 }

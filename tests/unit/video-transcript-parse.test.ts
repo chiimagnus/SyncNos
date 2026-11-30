@@ -155,6 +155,17 @@ describe('video transcript parsers', () => {
       chapters: [],
       subtitleTracks: [],
     });
+    expect(
+      parseBilibiliPlayerStateJson(
+        JSON.stringify({
+          code: 0,
+          data: { view_points: [{ from: null }], subtitle: { subtitles: [{ lan: 'ai-zh' }] } },
+        }),
+      ),
+    ).toEqual({
+      chapters: null,
+      subtitleTracks: null,
+    });
     expect(parseBilibiliPlayerStateJson(JSON.stringify({ code: 0, data: {} }))).toEqual({
       chapters: null,
       subtitleTracks: null,

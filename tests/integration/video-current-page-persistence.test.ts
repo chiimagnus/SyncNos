@@ -360,4 +360,49 @@ describe('Video Current Page persistence pipeline', () => {
     });
     expect(stored.messages[0]).not.toHaveProperty('transcriptCues');
   });
+  it('persists a long 100,000-cue transcript without truncation and protects it on a failed recapture', async () => {
+    const router = createBackgroundRouter({
+      fallback: (msg: any) => ({ ok: false, data: null, error: { message: String(msg?.type), extra: null } }),
+    });
+    registerConversationHandlers(router, {
+      onConversationChanged: async () => {},
+      onRemoteCleanupPending: async () => {},
+      scheduleImageBackfill: async () => {},
+    });
+    const service = createVideoTranscriptCaptureService({
+      runtime: { send: async (type, payload) => router.dispatch({ type, ...payload }) },
+    });
+    const count = 100_000;
+    const cues = Array.from({ length: count }, (_, i) => ({
+      start: i * 1.25,
+      end: i * 1.25 + 0.5,
+      text: '字幕 🧪 ' + i,
+    }));
+    const long = fixture({ description: 'Long transcript', text: '', start: 0, end: 1, chapters: [] });
+    extractionMocks.fixture = { ...long, meta: { ...long.meta, durationSeconds: 125_000 }, cues };
+    const result = await service.captureVideoTranscript();
+    expect(result.subtitleStatus).toBe('ok');
+    let stored = await readVideoRows();
+    expect(stored.conversations).toHaveLength(1);
+    expect(stored.messages).toHaveLength(1);
+    const transcript = stored.messages[0];
+    expect(transcript.transcriptCues).toHaveLength(count);
+    expect(transcript.transcriptCues[0]).toEqual({ startSeconds: 0, endSeconds: 0.5, text: '字幕 🧪 0' });
+    expect(transcript.transcriptCues.at(-1)).toEqual({
+      startSeconds: 124998.75,
+      endSeconds: 124999.25,
+      text: '字幕 🧪 99999',
+    });
+    expect(transcript.contentMarkdown.split('\n')).toHaveLength(count);
+    extractionMocks.fixture = { ...extractionMocks.fixture, cues: [], subtitleStatus: 'unavailable', chapters: null };
+    expect(await service.captureVideoTranscript()).toMatchObject({
+      subtitleStatus: 'unavailable',
+      conversationId: result.conversationId,
+      isNew: false,
+    });
+    stored = await readVideoRows();
+    expect(stored.messages).toHaveLength(1);
+    expect(stored.messages[0].transcriptCues).toEqual(transcript.transcriptCues);
+    expect(stored.messages[0].contentMarkdown).toBe(transcript.contentMarkdown);
+  }, 30_000);
 });

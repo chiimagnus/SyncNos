@@ -1,17 +1,12 @@
 import { canonicalizeVideoUrl, detectSupportedVideoPagePlatform } from '@services/url-cleaning/video-url';
 import {
-  classifyVideoResponseUrl,
+  bilibiliPlayerResponseKey,
+  videoResponseKey,
+  youtubeSubtitleResponseKey,
   type VideoPageMetaCandidate,
   type VideoPageMetaCandidates,
+  type VideoSubtitleSelection,
 } from '@services/shared/video-capture';
-
-type InterceptedResponsePayload = {
-  __syncnos: true;
-  type: 'SYNCNOS_VIDEO_INTERCEPTED';
-  url: string;
-  pageUrl: string;
-  bodyText: string;
-};
 
 type MetaRequestPayload = {
   __syncnos: true;
@@ -49,27 +44,80 @@ function resolveAbsoluteUrl(raw: unknown): string {
   }
 }
 
-function postIntercept(payload: Omit<InterceptedResponsePayload, '__syncnos' | 'type'>) {
-  try {
-    window.postMessage(
-      {
-        __syncnos: true,
-        type: 'SYNCNOS_VIDEO_INTERCEPTED',
-        ...payload,
-      } satisfies InterceptedResponsePayload,
-      '*',
-    );
-  } catch (_e) {
-    // ignore
+// The page owns network evidence for its lifetime. A reloaded extension can ask for it again.
+const responses = new Map<string, { sequence: number; bodyText: string | null }>();
+let requestSequence = 0;
+let cachedCharacters = 0;
+const RESPONSE_CACHE_CHARACTERS = 8 * 1024 * 1024;
+const RESPONSE_CACHE_KEYS = 32;
+
+function startResponse(key: string): number {
+  if (!key) return 0;
+  const previous = responses.get(key);
+  cachedCharacters -= previous?.bodyText?.length ?? 0;
+  responses.delete(key);
+  const sequence = ++requestSequence;
+  responses.set(key, { sequence, bodyText: null });
+  while (responses.size > RESPONSE_CACHE_KEYS) {
+    const oldest = responses.keys().next().value!;
+    cachedCharacters -= responses.get(oldest)?.bodyText?.length ?? 0;
+    responses.delete(oldest);
   }
+  return sequence;
+}
+
+function finishResponse(key: string, sequence: number, bodyText: string) {
+  const entry = responses.get(key);
+  if (!entry || entry.sequence !== sequence || entry.bodyText !== null) return;
+  entry.bodyText = bodyText;
+  cachedCharacters += bodyText.length;
+  // Keep a complete oversized response intact, rather than truncating subtitles.
+  while (cachedCharacters > RESPONSE_CACHE_CHARACTERS && responses.size > 1) {
+    const oldest = Array.from(responses.keys()).find((item) => item !== key)!;
+    cachedCharacters -= responses.get(oldest)?.bodyText?.length ?? 0;
+    responses.delete(oldest);
+  }
+}
+
+function currentResponse(meta: VideoPageMetaCandidates): VideoPageMetaCandidates['response'] {
+  const candidate = meta.state;
+  if (!candidate || candidate.identityUrl !== canonicalizeVideoUrl(location.href)) return undefined;
+  const platform = detectSupportedVideoPagePlatform(location.href);
+  const key =
+    platform === 'bilibili'
+      ? bilibiliPlayerResponseKey(candidate.bilibiliCid || '')
+      : platform === 'youtube' && meta.subtitleSelection?.state === 'on'
+        ? youtubeSubtitleResponseKey(new URL(candidate.identityUrl).searchParams.get('v') || '', meta.subtitleSelection)
+        : '';
+  const entry = responses.get(key);
+  if (entry?.bodyText == null) return undefined;
+  // Touch only the selected resource, not unrelated prefetches.
+  responses.delete(key);
+  responses.set(key, entry);
+  return { key, bodyText: entry.bodyText };
 }
 
 function collectYoutubeStateCandidate(): VideoPageMetaCandidate | null {
   try {
     const details: any = (window as any).ytInitialPlayerResponse?.videoDetails || null;
     const videoId = normalizeText(details?.videoId);
-    if (!videoId) return null;
-    const identityUrl = canonicalizeVideoUrl(`https://www.youtube.com/watch?v=${encodeURIComponent(videoId)}`);
+    const identityUrl = videoId
+      ? canonicalizeVideoUrl(`https://www.youtube.com/watch?v=${encodeURIComponent(videoId)}`)
+      : '';
+    if (identityUrl !== canonicalizeVideoUrl(location.href)) {
+      const player: any = document.querySelector('#movie_player');
+      const current = player?.getVideoData?.();
+      const currentId = normalizeText(current?.video_id);
+      if (!currentId) return null;
+      const currentIdentity = canonicalizeVideoUrl(`https://www.youtube.com/watch?v=${encodeURIComponent(currentId)}`);
+      if (currentIdentity !== canonicalizeVideoUrl(location.href)) return null;
+      return {
+        identityUrl: currentIdentity,
+        title: normalizeText(current?.title),
+        author: normalizeText(current?.author),
+        durationSeconds: normalizeDuration(player.getDuration?.()),
+      };
+    }
     if (!identityUrl) return null;
 
     const thumbs = Array.isArray(details?.thumbnail?.thumbnails) ? details.thumbnail.thumbnails : [];
@@ -107,6 +155,11 @@ function collectBilibiliStateCandidate(): VideoPageMetaCandidate | null {
     const identityUrl = bilibiliIdentityFromState(bvid);
     if (!identityUrl) return null;
 
+    const partNumber = Number(new URL(identityUrl).searchParams.get('p') || '1');
+    const pages = Array.isArray(videoData?.pages) ? videoData.pages : [];
+    const part = pages.find((item: any) => Number(item?.page) === partNumber);
+    const cid = normalizeText(part?.cid ?? (partNumber === 1 && pages.length === 0 ? videoData?.cid : null));
+
     const desc = normalizeText(videoData?.desc);
     const descV2 = Array.isArray(videoData?.desc_v2)
       ? videoData.desc_v2
@@ -117,10 +170,11 @@ function collectBilibiliStateCandidate(): VideoPageMetaCandidate | null {
 
     return {
       identityUrl,
+      ...(/^\d+$/.test(cid) ? { bilibiliCid: cid } : {}),
       title: normalizeText(videoData?.title),
       author: normalizeText(videoData?.owner?.name),
       description: desc || descV2,
-      durationSeconds: normalizeDuration(videoData?.duration),
+      durationSeconds: normalizeDuration(part?.duration ?? (pages.length <= 1 ? videoData?.duration : null)),
       thumbnailUrl: normalizeText(videoData?.pic),
     };
   } catch (_error) {
@@ -143,25 +197,76 @@ function collectBilibiliDomCandidate(): VideoPageMetaCandidate | null {
   }
 }
 
-function collectBilibiliActiveSubtitleLanguage(): string {
-  return normalizeText(
-    document.querySelector('.bpx-player-ctrl-subtitle-language-item.bpx-state-active')?.getAttribute('data-lan'),
-  );
+function collectBilibiliSubtitleSelection(candidate: VideoPageMetaCandidate | null): VideoSubtitleSelection {
+  try {
+    const player = (window as any).player;
+    const manifest = player?.getManifest?.();
+    if (
+      !candidate?.bilibiliCid ||
+      candidate.identityUrl !== canonicalizeVideoUrl(location.href) ||
+      player?.isInitialized?.() !== true ||
+      normalizeText(manifest?.cid) !== candidate.bilibiliCid ||
+      bilibiliIdentityFromState(normalizeText(manifest?.bvid)) !== candidate.identityUrl ||
+      Number(manifest?.p) !== Number(new URL(candidate.identityUrl).searchParams.get('p') || '1')
+    )
+      return null;
+    const control = document.querySelector('.bpx-player-ctrl-subtitle');
+    if (!control) return null;
+    const languages = Array.from(control.querySelectorAll('.bpx-player-ctrl-subtitle-language-item.bpx-state-active'))
+      .map((item) => normalizeText(item.getAttribute('data-lan')))
+      .filter(Boolean);
+    const off = !!control.querySelector('.bpx-player-ctrl-subtitle-close-switch.bpx-state-active');
+    if (off && languages.length === 0) return { state: 'off' };
+    if (!off && languages.length === 1) return { state: 'on', language: languages[0]! };
+    return null;
+  } catch (_error) {
+    return null;
+  }
+}
+
+function collectYoutubeSubtitleSelection(): VideoSubtitleSelection {
+  try {
+    const player: any = document.querySelector('#movie_player');
+    const id = normalizeText(player?.getVideoData?.()?.video_id);
+    if (
+      !id ||
+      canonicalizeVideoUrl(`https://www.youtube.com/watch?v=${encodeURIComponent(id)}`) !==
+        canonicalizeVideoUrl(location.href)
+    )
+      return null;
+    const button = player.querySelector('.ytp-subtitles-button');
+    const pressed = button?.getAttribute('aria-pressed');
+    if (pressed === 'false') return { state: 'off' };
+    if (pressed !== 'true') return null;
+    const track = player.getOption?.('captions', 'track');
+    const language = normalizeText(track?.languageCode);
+    if (!language) return null;
+    return {
+      state: 'on',
+      language,
+      automatic: track?.kind === 'asr',
+      translatedLanguage: normalizeText(track?.translationLanguage?.languageCode),
+      name: normalizeText(track?.name),
+    };
+  } catch (_error) {
+    return null;
+  }
 }
 
 function collectMetaForPage(): VideoPageMetaCandidates {
   const platform = detectSupportedVideoPagePlatform(location.href);
   if (platform === 'youtube') {
-    return { state: collectYoutubeStateCandidate(), dom: null, activeSubtitleLanguage: '' };
+    return { state: collectYoutubeStateCandidate(), dom: null, subtitleSelection: collectYoutubeSubtitleSelection() };
   }
   if (platform === 'bilibili') {
+    const state = collectBilibiliStateCandidate();
     return {
-      state: collectBilibiliStateCandidate(),
+      state,
       dom: collectBilibiliDomCandidate(),
-      activeSubtitleLanguage: collectBilibiliActiveSubtitleLanguage(),
+      subtitleSelection: collectBilibiliSubtitleSelection(state),
     };
   }
-  return { state: null, dom: null, activeSubtitleLanguage: '' };
+  return { state: null, dom: null, subtitleSelection: null };
 }
 
 function wrapFetch() {
@@ -169,18 +274,28 @@ function wrapFetch() {
   if (typeof original !== 'function') return;
 
   (globalThis as any).fetch = async function (...args: any[]) {
-    const pageUrl = String(location.href || '');
-    const response = await original.apply(this, args);
+    const key = videoResponseKey(resolveAbsoluteUrl(args[0]));
+    const sequence = startResponse(key);
+    let response: Response;
     try {
-      const url = resolveAbsoluteUrl(response?.url || args?.[0]);
-      if (!classifyVideoResponseUrl(url)) return response;
-      const cloned = response?.clone?.();
-      if (!cloned || typeof cloned.text !== 'function') return response;
-      const bodyText = String(await cloned.text());
-      if (!bodyText) return response;
-      postIntercept({ url, pageUrl, bodyText });
+      response = await original.apply(this, args);
+    } catch (error) {
+      finishResponse(key, sequence, '');
+      throw error;
+    }
+    if (!key) return response;
+    try {
+      if (!response.ok || videoResponseKey(resolveAbsoluteUrl(response.url || args[0])) !== key) {
+        finishResponse(key, sequence, '');
+        return response;
+      }
+      const cloned = response.clone();
+      void cloned.text().then(
+        (body) => finishResponse(key, sequence, body),
+        () => finishResponse(key, sequence, ''),
+      );
     } catch (_error) {
-      // ignore
+      finishResponse(key, sequence, '');
     }
     return response;
   };
@@ -208,38 +323,34 @@ function wrapXhr() {
   const originalSend = Xhr.prototype.send;
   if (typeof originalOpen !== 'function' || typeof originalSend !== 'function') return;
 
+  const requests = new WeakMap<object, string>();
   Xhr.prototype.open = function (...args: any[]) {
-    try {
-      (this as any).__syncnos_url = resolveAbsoluteUrl(args?.[1]);
-    } catch (_error) {
-      // ignore
-    }
-    return originalOpen.apply(this, args);
+    const result = originalOpen.apply(this, args);
+    requests.set(this, videoResponseKey(resolveAbsoluteUrl(args[1])));
+    return result;
   };
 
   Xhr.prototype.send = function (...args: any[]) {
-    try {
-      const url = String((this as any).__syncnos_url || '');
-      if (classifyVideoResponseUrl(url)) {
-        const pageUrl = String(location.href || '');
-        this.addEventListener(
-          'load',
-          () => {
-            try {
-              const bodyText = readXhrBody(this);
-              if (!bodyText) return;
-              postIntercept({ url, pageUrl, bodyText });
-            } catch (_error) {
-              // ignore
-            }
-          },
-          { once: true } as any,
-        );
+    const key = requests.get(this) || '';
+    const sequence = startResponse(key);
+    const onLoadEnd = () => {
+      let body = '';
+      try {
+        const responseKey = this.responseURL ? videoResponseKey(this.responseURL) : key;
+        if (this.status >= 200 && this.status < 300 && responseKey === key) body = readXhrBody(this);
+      } catch (_error) {
+        // Invalid/failed response is evidence of failure, not an older successful result.
       }
-    } catch (_error) {
-      // ignore
+      finishResponse(key, sequence, body);
+    };
+    if (key) this.addEventListener('loadend', onLoadEnd, { once: true });
+    try {
+      return originalSend.apply(this, args);
+    } catch (error) {
+      if (key) this.removeEventListener('loadend', onLoadEnd);
+      finishResponse(key, sequence, '');
+      throw error;
     }
-    return originalSend.apply(this, args);
   };
 }
 
@@ -259,12 +370,14 @@ export default defineContentScript({
       if (!requestId) return;
 
       try {
+        const meta = collectMetaForPage();
+        const response = currentResponse(meta);
         window.postMessage(
           {
             __syncnos: true,
             type: 'SYNCNOS_VIDEO_META_RESPONSE',
             requestId,
-            meta: collectMetaForPage(),
+            meta: { ...meta, ...(response ? { response } : {}) },
           } satisfies MetaResponsePayload,
           '*',
         );
