@@ -1,4 +1,5 @@
 import { JSDOM } from 'jsdom';
+import { installCollectorWindowScroll } from '../helpers/collector-window-scroll';
 import MarkdownIt from 'markdown-it';
 import { describe, expect, it } from 'vitest';
 import { createCollectorEnv } from '../../src/collectors/collector-env.ts';
@@ -6,6 +7,7 @@ import { createZaiCollectorDef } from '../../src/collectors/zai/zai-collector.ts
 import normalizeApi from '@services/shared/normalize.ts';
 
 function setupDom(dom: JSDOM) {
+  installCollectorWindowScroll(dom.window);
   // @ts-expect-error test global
   globalThis.window = dom.window;
   // @ts-expect-error test global

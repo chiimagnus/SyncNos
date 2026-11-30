@@ -1,4 +1,5 @@
 import { JSDOM } from 'jsdom';
+import { installCollectorWindowScroll } from '../helpers/collector-window-scroll';
 import { describe, expect, it } from 'vitest';
 import normalizeApi from '@services/shared/normalize.ts';
 import { createCollectorEnv } from '../../src/collectors/collector-env.ts';
@@ -6,6 +7,7 @@ import { createGoogleAiStudioCollectorDef } from '../../src/collectors/googleais
 
 function setupDom(html: string, url: string) {
   const dom = new JSDOM(`<body>${html}</body>`, { url });
+  installCollectorWindowScroll(dom.window);
   return dom;
 }
 

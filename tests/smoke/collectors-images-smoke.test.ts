@@ -1,4 +1,5 @@
 import { JSDOM } from 'jsdom';
+import { installCollectorWindowScroll } from '../helpers/collector-window-scroll';
 import { describe, expect, it } from 'vitest';
 import normalizeApi from '@services/shared/normalize.ts';
 import { createCollectorEnv } from '../../src/collectors/collector-env.ts';
@@ -38,6 +39,7 @@ describe('collectors images (smoke)', () => {
       </body>`,
       { url: 'https://chatgpt.com/c/conv1' },
     );
+    installCollectorWindowScroll(dom.window);
     const env = createCollectorEnv({
       window: dom.window as any,
       document: dom.window.document as any,
@@ -81,6 +83,7 @@ describe('collectors images (smoke)', () => {
       </body>`,
       { url: 'https://chat.z.ai/c/conv1' },
     );
+    installCollectorWindowScroll(dom.window);
     const env = createCollectorEnv({
       window: dom.window as any,
       document: dom.window.document as any,

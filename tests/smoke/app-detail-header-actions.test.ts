@@ -233,7 +233,7 @@ describe('ConversationDetailPane header actions', () => {
     expect(document.body.textContent || '').not.toContain('No messages');
   });
 
-  it('renders two floating control islands and keeps title and URL in content metadata', () => {
+  it('renders two floating control islands and keeps title and URL in content metadata', async () => {
     currentState.selectedConversation = {
       id: 11,
       title: 'Chat metadata title',
@@ -266,7 +266,7 @@ describe('ConversationDetailPane header actions', () => {
       },
     ];
 
-    act(() => {
+    await act(async () => {
       root!.render(
         createElement(ConversationDetailPane, {
           onBack: vi.fn(),
@@ -1015,7 +1015,7 @@ describe('ConversationDetailPane header actions', () => {
     expect(firstTrigger).toHaveBeenCalledTimes(1);
   });
 
-  it('hides the Copy header entry when no copy actions are available', () => {
+  it('hides the Copy header entry when no copy actions are available', async () => {
     currentState.detailHeaderActions = [
       {
         id: 'open-in-notion',
@@ -1028,7 +1028,7 @@ describe('ConversationDetailPane header actions', () => {
       },
     ];
 
-    act(() => {
+    await act(async () => {
       root!.render(createElement(ConversationDetailPane));
     });
     expect(document.querySelector('[aria-label="Open in Notion"]')).toBeFalsy();
@@ -1111,10 +1111,10 @@ describe('ConversationDetailPane header actions', () => {
     }
   });
 
-  it('hides the app detail action area when no header actions are available', () => {
+  it('hides the app detail action area when no header actions are available', async () => {
     currentState.detailHeaderActions = [];
 
-    act(() => {
+    await act(async () => {
       root!.render(createElement(ConversationDetailPane));
     });
 
@@ -1869,7 +1869,7 @@ describe('ConversationDetailPane header actions', () => {
     expect(document.querySelector('[data-reader-header-toolbar="true"]')).toBeTruthy();
   });
 
-  it('does not show comments toggle when selected conversation is chat', () => {
+  it('does not show comments toggle when selected conversation is chat', async () => {
     currentState.selectedConversation = {
       id: 11,
       title: 'Chat',
@@ -1880,7 +1880,7 @@ describe('ConversationDetailPane header actions', () => {
     } as any;
     currentState.detailHeaderActions = [];
 
-    act(() => {
+    await act(async () => {
       root!.render(createElement(ConversationDetailPane));
     });
 
