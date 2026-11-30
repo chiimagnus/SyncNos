@@ -626,7 +626,7 @@ export function ConversationListPane({
         className="route-scroll tw-relative tw-min-h-0 tw-flex-1 tw-overflow-auto tw-overflow-x-hidden"
         onScroll={() => onListScrollTopChange?.(scrollRef.current?.scrollTop || 0)}
       >
-        <div className="tw-grid tw-gap-2 tw-p-3">
+        <div className="tw-flex tw-flex-col tw-gap-2 tw-p-3">
           {showInitialLoading ? (
             <div className="tw-rounded-[var(--radius-card)] tw-border tw-border-[var(--border)] tw-bg-[var(--bg-sunken)] tw-p-3 tw-text-xs tw-font-semibold tw-text-[var(--text-secondary)]">
               {t('fetchingDots')}
@@ -666,7 +666,7 @@ export function ConversationListPane({
               const selectedInSection = sectionIds.filter((id) => selectedIds.includes(id)).length;
               const sectionAllSelected = sectionIds.length > 0 && selectedInSection === sectionIds.length;
               return (
-                <div key={entry.key} className="tw-sticky tw-top-0 tw-z-10 tw-w-fit tw-justify-self-start tw-py-1.5">
+                <div key={entry.key} className="tw-sticky tw-top-0 tw-z-10 tw-w-fit tw-self-start tw-py-1.5">
                   <button
                     type="button"
                     className={buttonCompactMutedClassName()}
