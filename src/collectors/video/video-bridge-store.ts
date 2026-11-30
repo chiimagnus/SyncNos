@@ -1,29 +1,6 @@
 import type { VideoPageMetaCandidates, VideoSubtitleSelection } from '@services/shared/video-capture';
 
-type StoreResponse = {
-  url: string;
-  pageUrl: string;
-  bodyText: string;
-  requestSequence: number;
-};
-
-type VideoTranscriptBridgeStore = {
-  responses: StoreResponse[];
-};
-
-const STORE_KEY = '__SYNCNOS_VIDEO_TRANSCRIPT_BRIDGE__';
 const DEFAULT_META_TIMEOUT_MS = 1200;
-
-function getStore(): VideoTranscriptBridgeStore | null {
-  const anyGlobal = globalThis as any;
-  const store = anyGlobal?.[STORE_KEY] as VideoTranscriptBridgeStore | undefined;
-  if (!store || !Array.isArray(store.responses)) return null;
-  return store;
-}
-
-export function listVideoInterceptedResponses(): StoreResponse[] {
-  return getStore()?.responses.slice() ?? [];
-}
 
 function randomId(): string {
   try {
@@ -76,6 +53,9 @@ export function requestVideoPageMeta(): Promise<VideoPageMetaCandidates | null> 
         state: meta.state && typeof meta.state === 'object' ? meta.state : null,
         dom: meta.dom && typeof meta.dom === 'object' ? meta.dom : null,
         subtitleSelection: readSubtitleSelection(meta.subtitleSelection),
+        ...(typeof meta.response?.key === 'string' && typeof meta.response.bodyText === 'string'
+          ? { response: { key: meta.response.key, bodyText: meta.response.bodyText } }
+          : {}),
       });
     };
 

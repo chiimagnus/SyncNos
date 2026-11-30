@@ -58,129 +58,210 @@ describe('video transcript main-world interceptor', () => {
     ]);
   });
 
-  it('discards a late fetch response after navigation', async () => {
-    const pageA = 'https://www.youtube.com/watch?v=A';
-    const pageB = 'https://www.youtube.com/watch?v=B';
-    installDom(pageA);
+  function youtubePlayer(videoId: string, language = 'en', kind = '') {
+    document.body.innerHTML =
+      '<div id="movie_player"><button class="ytp-subtitles-button" aria-pressed="true"></button></div>';
+    const player: any = document.querySelector('#movie_player');
+    player.getVideoData = () => ({ video_id: videoId, title: 'Video ' + videoId });
+    player.getOption = () => ({ languageCode: language, kind });
+  }
 
-    let resolveFetch!: (value: any) => void;
+  function readResponse(postSpy: ReturnType<typeof vi.spyOn>) {
+    dispatchMetaRequest();
+    return findPosted(postSpy, 'SYNCNOS_VIDEO_META_RESPONSE').at(-1).meta.response;
+  }
+
+  const youtubeUrl = (id: string, lang = 'en') => 'https://www.youtube.com/api/timedtext?v=' + id + '&lang=' + lang;
+
+  function response(url: string, bodyText: string) {
+    return { url, ok: true, clone: () => ({ text: async () => bodyText }) };
+  }
+
+  it('matches prefetched responses by resource identity and replays them to later capture requests', async () => {
+    installDom('https://www.youtube.com/watch?v=A');
+    youtubePlayer('A');
     vi.stubGlobal(
       'fetch',
-      vi.fn(
-        () =>
-          new Promise((resolve) => {
-            resolveFetch = resolve;
-          }),
-      ),
+      vi.fn(async (url: string) => response(url, url)),
     );
+    vi.stubGlobal('XMLHttpRequest', undefined);
     const postSpy = vi.spyOn(window, 'postMessage').mockImplementation(() => undefined);
     const config = await loadInterceptor();
     config.main();
-
-    const pending = (globalThis.fetch as any)('https://www.youtube.com/api/timedtext?v=A');
-    dom.reconfigure({ url: pageB });
-    resolveFetch({
-      url: 'https://www.youtube.com/api/timedtext?v=A',
-      clone: () => ({
-        headers: { get: () => 'text/xml' },
-        text: async () => '<transcript><text start="1" dur="1">A</text></transcript>',
-      }),
-    });
-    await pending;
-
-    expect(findPosted(postSpy, 'SYNCNOS_VIDEO_INTERCEPTED')).toEqual([]);
+    await globalThis.fetch(youtubeUrl('B'));
+    expect(readResponse(postSpy)).toBeUndefined();
+    dom.reconfigure({ url: 'https://www.youtube.com/watch?v=B' });
+    youtubePlayer('B');
+    const first = readResponse(postSpy);
+    expect(first.bodyText).toBe(youtubeUrl('B'));
+    // The isolated receiver has no durable cache; a later request receives the same page-owned evidence.
+    expect(readResponse(postSpy)).toEqual(first);
+    await globalThis.fetch(youtubeUrl('B', 'zh-Hans'));
+    youtubePlayer('B', 'zh-Hans');
+    expect(readResponse(postSpy).bodyText).toBe(youtubeUrl('B', 'zh-Hans'));
+    youtubePlayer('B');
+    expect(readResponse(postSpy)).toEqual(first);
   });
 
-  it('keeps XHR endpoint identity from open time and page identity from send time', async () => {
-    const pageA = 'https://www.youtube.com/watch?v=A';
-    const pageB = 'https://www.youtube.com/watch?v=B';
-    installDom(pageA);
+  it('never lets an earlier response replace a newer pending, failed or completed request', async () => {
+    installDom('https://www.youtube.com/watch?v=A');
+    youtubePlayer('A');
+    const pending: Array<(value: any) => void> = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() => new Promise((resolve) => pending.push(resolve))),
+    );
+    vi.stubGlobal('XMLHttpRequest', undefined);
+    const postSpy = vi.spyOn(window, 'postMessage').mockImplementation(() => undefined);
+    (await loadInterceptor()).main();
+    const url = youtubeUrl('A');
+    const first = globalThis.fetch(url);
+    const second = globalThis.fetch(url);
+    pending[0]!(response(url, 'old'));
+    await first;
+    expect(readResponse(postSpy)).toBeUndefined();
+    pending[1]!(response(url, 'new'));
+    await second;
+    expect(readResponse(postSpy).bodyText).toBe('new');
+    const failed = globalThis.fetch(url);
+    expect(readResponse(postSpy)).toBeUndefined();
+    pending[2]!({ ...response(url, 'error page'), ok: false });
+    await failed;
+    expect(readResponse(postSpy).bodyText).toBe('');
+  });
 
+  it.each(['json', 'text'])('captures successful %s XHR with the original endpoint identity', async (format) => {
+    installDom('https://www.youtube.com/watch?v=A');
+    youtubePlayer('B');
+    const body = '<transcript><text start="1">text</text></transcript>';
     class FakeXhr {
-      responseType = 'json';
-      response: any = { events: [{ tStartMs: 1000, dDurationMs: 500, segs: [{ utf8: 'B' }] }] };
-      private listeners = new Map<string, () => void>();
-
+      responseType = format;
+      status = 200;
+      response = { events: [{ tStartMs: 1000, segs: [{ utf8: 'B' }] }] };
       get responseText() {
-        throw new Error('responseText must not be read for responseType=json');
+        if (format === 'json') throw Error('must not read responseText for JSON');
+        return body;
       }
-
-      open() {}
-      send() {
-        this.listeners.get('load')?.();
-      }
-      addEventListener(type: string, listener: () => void) {
-        this.listeners.set(type, listener);
-      }
-      getResponseHeader() {
-        return 'application/json';
-      }
-    }
-
-    vi.stubGlobal('XMLHttpRequest', FakeXhr as any);
-    vi.stubGlobal('fetch', undefined);
-    const postSpy = vi.spyOn(window, 'postMessage').mockImplementation(() => undefined);
-    const config = await loadInterceptor();
-    config.main();
-
-    const xhr = new (globalThis as any).XMLHttpRequest();
-    xhr.open('GET', '/api/timedtext?v=B');
-    dom.reconfigure({ url: pageB });
-    xhr.send();
-
-    const posted = findPosted(postSpy, 'SYNCNOS_VIDEO_INTERCEPTED');
-    expect(posted).toHaveLength(1);
-    expect(posted[0]).toMatchObject({
-      url: 'https://www.youtube.com/api/timedtext?v=B',
-      pageUrl: pageB,
-      bodyText: JSON.stringify(xhr.response),
-    });
-  });
-
-  it('reads text XHR bodies', async () => {
-    installDom('https://www.youtube.com/watch?v=current');
-
-    class FakeXhr {
-      responseType = 'text';
-      responseText = '<transcript><text start="1">text</text></transcript>';
       private listeners = new Map<string, () => void>();
       open() {}
       send() {
-        this.listeners.get('load')?.();
+        this.listeners.get('loadend')?.();
       }
       addEventListener(type: string, listener: () => void) {
         this.listeners.set(type, listener);
       }
     }
-
     vi.stubGlobal('XMLHttpRequest', FakeXhr as any);
     vi.stubGlobal('fetch', undefined);
     const postSpy = vi.spyOn(window, 'postMessage').mockImplementation(() => undefined);
-    const config = await loadInterceptor();
-    config.main();
-
+    (await loadInterceptor()).main();
     const xhr = new (globalThis as any).XMLHttpRequest();
-    xhr.open('GET', 'https://www.youtube.com/api/timedtext?v=current');
+    xhr.open('GET', '/api/timedtext?v=B&lang=en');
     xhr.send();
-
-    expect(findPosted(postSpy, 'SYNCNOS_VIDEO_INTERCEPTED')[0]?.bodyText).toBe(xhr.responseText);
+    expect(readResponse(postSpy)).toBeUndefined();
+    dom.reconfigure({ url: 'https://www.youtube.com/watch?v=B' });
+    expect(readResponse(postSpy).bodyText).toBe(format === 'json' ? JSON.stringify(xhr.response) : body);
+    xhr.status = 503;
+    xhr.open('GET', '/api/timedtext?v=B&lang=en');
+    xhr.send();
+    expect(readResponse(postSpy).bodyText).toBe('');
   });
 
-  it('does not intercept substring-spoofed response URLs', async () => {
-    installDom('https://www.youtube.com/watch?v=current');
+  it('does not intercept substring-spoofed or redirected responses', async () => {
+    installDom('https://www.youtube.com/watch?v=A');
+    youtubePlayer('A');
+    const evil = 'https://evil.example/?next=https://www.youtube.com/api/timedtext';
     vi.stubGlobal(
       'fetch',
-      vi.fn(async () => ({
-        url: 'https://evil.example/?next=https://www.youtube.com/api/timedtext',
-        clone: () => ({ headers: { get: () => 'text/plain' }, text: async () => 'evil' }),
-      })),
+      vi.fn(async () => response(evil, 'evil')),
     );
+    vi.stubGlobal('XMLHttpRequest', undefined);
     const postSpy = vi.spyOn(window, 'postMessage').mockImplementation(() => undefined);
-    const config = await loadInterceptor();
-    config.main();
+    (await loadInterceptor()).main();
+    await globalThis.fetch(evil);
+    expect(readResponse(postSpy)).toBeUndefined();
+    await globalThis.fetch(youtubeUrl('A'));
+    expect(readResponse(postSpy).bodyText).toBe('');
+  });
 
-    await (globalThis.fetch as any)('https://evil.example/?next=https://www.youtube.com/api/timedtext');
-    expect(findPosted(postSpy, 'SYNCNOS_VIDEO_INTERCEPTED')).toEqual([]);
+  it('does not reuse a previous result after a rejected fetch or failed body read', async () => {
+    installDom('https://www.youtube.com/watch?v=A');
+    youtubePlayer('A');
+    const url = youtubeUrl('A');
+    const failure = new Error('network');
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(response(url, 'old'))
+      .mockRejectedValueOnce(failure)
+      .mockResolvedValueOnce({ url, ok: true, clone: () => ({ text: () => Promise.reject(Error('body')) }) })
+      .mockResolvedValueOnce(response(url, 'recovered'));
+    vi.stubGlobal('fetch', fetchMock);
+    vi.stubGlobal('XMLHttpRequest', undefined);
+    const postSpy = vi.spyOn(window, 'postMessage').mockImplementation(() => undefined);
+    (await loadInterceptor()).main();
+    await globalThis.fetch(url);
+    expect(readResponse(postSpy).bodyText).toBe('old');
+    await expect(globalThis.fetch(url)).rejects.toBe(failure);
+    expect(readResponse(postSpy).bodyText).toBe('');
+    await globalThis.fetch(url);
+    await Promise.resolve();
+    expect(readResponse(postSpy).bodyText).toBe('');
+    await globalThis.fetch(url);
+    expect(readResponse(postSpy).bodyText).toBe('recovered');
+  });
+
+  it('matches Bilibili multipart resources even if prefetched before navigation', async () => {
+    installDom('https://www.bilibili.com/video/BV1d4411i7KJ/');
+    (window as any).__INITIAL_STATE__ = {
+      videoData: {
+        bvid: 'BV1d4411i7KJ',
+        pages: [
+          { page: 1, cid: 111, duration: 20 },
+          { page: 2, cid: 222, duration: 30 },
+        ],
+      },
+    };
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => response(url, url)),
+    );
+    vi.stubGlobal('XMLHttpRequest', undefined);
+    const postSpy = vi.spyOn(window, 'postMessage').mockImplementation(() => undefined);
+    (await loadInterceptor()).main();
+    const first = 'https://api.bilibili.com/x/player/wbi/v2?cid=111';
+    const next = 'https://api.bilibili.com/x/player/wbi/v2?cid=222';
+    await globalThis.fetch(first);
+    await globalThis.fetch(next);
+    expect(readResponse(postSpy).bodyText).toBe(first);
+    dom.reconfigure({ url: location.href + '?p=2' });
+    expect(readResponse(postSpy).bodyText).toBe(next);
+    dom.reconfigure({ url: 'https://www.bilibili.com/video/BV1d4411i7KJ/' });
+    expect(readResponse(postSpy).bodyText).toBe(first);
+  });
+
+  it('bounds retained responses but preserves a complete oversized selected transcript', async () => {
+    installDom('https://www.youtube.com/watch?v=0');
+    youtubePlayer('0');
+    const large = 'x'.repeat(8 * 1024 * 1024 + 1);
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => response(url, url.includes('v=large&') ? large : url)),
+    );
+    vi.stubGlobal('XMLHttpRequest', undefined);
+    const postSpy = vi.spyOn(window, 'postMessage').mockImplementation(() => undefined);
+    (await loadInterceptor()).main();
+    for (let i = 0; i < 40; i++) await globalThis.fetch(youtubeUrl(String(i)));
+    expect(readResponse(postSpy)).toBeUndefined();
+    dom.reconfigure({ url: 'https://www.youtube.com/watch?v=39' });
+    youtubePlayer('39');
+    expect(readResponse(postSpy).bodyText).toBe(youtubeUrl('39'));
+    await globalThis.fetch(youtubeUrl('large'));
+    dom.reconfigure({ url: 'https://www.youtube.com/watch?v=large' });
+    youtubePlayer('large');
+    expect(readResponse(postSpy).bodyText.length).toBe(large.length);
+    dom.reconfigure({ url: 'https://www.youtube.com/watch?v=39' });
+    youtubePlayer('39');
+    expect(readResponse(postSpy)).toBeUndefined();
   });
 
   it('returns identity-bound YouTube state metadata including the full description', async () => {
@@ -323,9 +404,11 @@ describe('video transcript main-world interceptor', () => {
 
   it('does not block the site fetch while reading a cloned response', async () => {
     installDom('https://www.youtube.com/watch?v=current');
+    youtubePlayer('current');
     let finishBody!: (value: string) => void;
     const response = {
       url: 'https://www.youtube.com/api/timedtext?v=current&lang=en',
+      ok: true,
       clone: () => ({
         text: () =>
           new Promise<string>((resolve) => {
@@ -342,13 +425,10 @@ describe('video transcript main-world interceptor', () => {
     const config = await loadInterceptor();
     config.main();
     expect(await globalThis.fetch(response.url)).toBe(response);
-    expect(findPosted(postSpy, 'SYNCNOS_VIDEO_INTERCEPTED')).toEqual([]);
+    expect(readResponse(postSpy)).toBeUndefined();
     finishBody('caption');
     await Promise.resolve();
-    expect(findPosted(postSpy, 'SYNCNOS_VIDEO_INTERCEPTED')[0]).toMatchObject({
-      bodyText: 'caption',
-      requestSequence: 1,
-    });
+    expect(readResponse(postSpy).bodyText).toBe('caption');
   });
 
   it('reads the YouTube current player identity and selected track after SPA navigation', async () => {

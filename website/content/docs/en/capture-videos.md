@@ -12,6 +12,7 @@ description: Save subtitles and available metadata from YouTube and Bilibili wit
 Turn on subtitles in the player to save the selected language and timing. SyncNos briefly waits for
 the player to be ready. If subtitles are off, absent, or unavailable, video information and available
 chapters can still be saved without clearing previously saved subtitles.
+Bilibili video parts are saved separately. Refresh video pages opened before an extension update if needed.
 
 SyncNos does not download the audio or video file itself.
 

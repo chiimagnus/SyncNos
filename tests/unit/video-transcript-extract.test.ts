@@ -4,7 +4,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { requestVideoPageMeta } from '../../src/collectors/video/video-bridge-store';
 import { extractVideoTranscriptFromCurrentPage } from '../../src/collectors/video/video-transcript-extract';
 
-const STORE_KEY = '__SYNCNOS_VIDEO_TRANSCRIPT_BRIDGE__';
+import {
+  bilibiliPlayerResponseKey,
+  youtubeSubtitleResponseKey,
+  videoResponseKey,
+} from '../../src/services/shared/video-capture';
+
+let observedResponses: any[] = [];
 
 let dom: JSDOM;
 
@@ -16,14 +22,22 @@ function installDom(url: string, html = '<!doctype html><html><head></head><body
 }
 
 function setResponses(responses: any[]) {
-  (globalThis as any)[STORE_KEY] = {
-    responses: responses.map((item, index) => ({ requestSequence: index + 1, ...item })),
-  };
+  observedResponses = responses;
 }
 
 function installMetaResponder(meta: any | (() => any)) {
   vi.spyOn(window, 'postMessage').mockImplementation((data: any) => {
     if (data?.type !== 'SYNCNOS_VIDEO_META_REQUEST') return;
+    const snapshot = typeof meta === 'function' ? meta() : meta;
+    const key = snapshot?.state?.bilibiliCid
+      ? bilibiliPlayerResponseKey(snapshot.state.bilibiliCid)
+      : snapshot?.subtitleSelection?.state === 'on'
+        ? youtubeSubtitleResponseKey(new URL(location.href).searchParams.get('v') || '', snapshot.subtitleSelection)
+        : '';
+    const response = observedResponses
+      .slice()
+      .reverse()
+      .find((r) => key && videoResponseKey(r.url) === key);
     window.dispatchEvent(
       new (window as any).MessageEvent('message', {
         source: window,
@@ -31,7 +45,7 @@ function installMetaResponder(meta: any | (() => any)) {
           __syncnos: true,
           type: 'SYNCNOS_VIDEO_META_RESPONSE',
           requestId: data.requestId,
-          meta: typeof meta === 'function' ? meta() : meta,
+          meta: { ...snapshot, ...(response ? { response: { key, bodyText: response.bodyText } } : {}) },
         },
       }),
     );
@@ -40,11 +54,15 @@ function installMetaResponder(meta: any | (() => any)) {
 
 beforeEach(() => {
   vi.restoreAllMocks();
-  delete (globalThis as any)[STORE_KEY];
+  observedResponses = [];
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => ({ ok: false, text: async () => '' })),
+  );
 });
 
 afterEach(() => {
-  delete (globalThis as any)[STORE_KEY];
+  observedResponses = [];
   vi.unstubAllGlobals();
   dom?.window.close();
 });
@@ -109,7 +127,7 @@ describe('video transcript extraction', () => {
     });
   });
 
-  it('waits for the Bilibili player and subtitle track instead of treating a missing control as off', async () => {
+  it('waits for the Bilibili player, then reads the current index if the site has not sent one', async () => {
     const page = 'https://www.bilibili.com/video/BV1d4411i7KJ/';
     installDom(page);
     let ready = false;
@@ -122,10 +140,19 @@ describe('video transcript extraction', () => {
         subtitleSelection: ready ? { state: 'on', language: 'ai-zh' } : null,
       };
     });
-    setResponses([]);
-    const fetchMock = vi.fn(async () => ({
+    const fetchMock = vi.fn(async (url: string) => ({
       ok: true,
-      text: async () => JSON.stringify({ body: [{ from: 5.94, to: 6.71, content: '字幕' }] }),
+      text: async () =>
+        url.includes('/x/player/wbi/v2')
+          ? JSON.stringify({
+              code: 0,
+              data: {
+                subtitle: {
+                  subtitles: [{ lan: 'ai-zh', subtitle_url: '//aisubtitle.hdslb.com/bfs/ai_subtitle/fixture' }],
+                },
+              },
+            })
+          : JSON.stringify({ body: [{ from: 5.94, to: 6.71, content: '字幕' }] }),
     }));
     vi.stubGlobal('fetch', fetchMock);
     vi.useFakeTimers();
@@ -134,27 +161,14 @@ describe('video transcript extraction', () => {
       await vi.advanceTimersByTimeAsync(150);
       expect(fetchMock).not.toHaveBeenCalled();
       ready = true;
-      // Language selection can become ready before its player API response arrives.
-      await vi.advanceTimersByTimeAsync(150);
-      expect(fetchMock).not.toHaveBeenCalled();
-      setResponses([
-        {
-          url: 'https://api.bilibili.com/x/player/wbi/v2?cid=90389713',
-          pageUrl: page,
-          bodyText: JSON.stringify({
-            code: 0,
-            data: {
-              subtitle: {
-                subtitles: [{ lan: 'ai-zh', subtitle_url: '//aisubtitle.hdslb.com/bfs/ai_subtitle/fixture' }],
-              },
-            },
-          }),
-        },
-      ]);
       await vi.advanceTimersByTimeAsync(150);
       expect(await pending).toMatchObject({ subtitleStatus: 'ok', cues: [{ start: 5.94, end: 6.71, text: '字幕' }] });
       expect(observed).toBeGreaterThan(2);
-      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      expect(fetchMock.mock.calls[0]?.[0]).toBe(
+        'https://api.bilibili.com/x/player/wbi/v2?bvid=BV1d4411i7KJ&cid=90389713',
+      );
+      expect(fetchMock.mock.calls[1]?.[0]).toBe('https://aisubtitle.hdslb.com/bfs/ai_subtitle/fixture');
     } finally {
       vi.useRealTimers();
     }
@@ -206,7 +220,11 @@ describe('video transcript extraction', () => {
     const fetchMock = vi.fn();
     vi.stubGlobal('fetch', fetchMock);
     expect(await extractAfterWait()).toMatchObject({ subtitleStatus: 'unavailable', chapters: null, cues: [] });
-    expect(fetchMock).not.toHaveBeenCalled();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledWith(
+      'https://api.bilibili.com/x/player/wbi/v2?bvid=BV1d4411i7KJ&cid=222',
+      expect.objectContaining({ credentials: 'include', cache: 'no-store' }),
+    );
   });
 
   it('rejects a navigation during the readiness wait instead of saving under the old URL', async () => {
@@ -381,7 +399,7 @@ describe('video transcript extraction', () => {
     expect(extracted.chapters).toEqual([{ title: 'Chapter', startSeconds: 0, endSeconds: 30 }]);
   });
 
-  it('returns empty subtitles and unknown chapters when only stale or identity-less Bilibili responses exist', async () => {
+  it('does not use a response for another Bilibili CID', async () => {
     const pageB = 'https://www.bilibili.com/video/BV1BBBBBBBBB/';
     installDom(pageB, '<div class="bpx-player-subtitle-panel-text"><span>must not be used</span></div>');
     installMetaResponder({
@@ -391,7 +409,7 @@ describe('video transcript extraction', () => {
     });
     setResponses([
       {
-        url: 'https://api.bilibili.com/x/player/wbi/v2?cid=2',
+        url: 'https://api.bilibili.com/x/player/wbi/v2?cid=1',
         bodyText: JSON.stringify({ code: 0, data: { view_points: [{ content: 'old', from: 0, to: 10 }] } }),
       },
     ]);
@@ -485,6 +503,61 @@ describe('video transcript extraction', () => {
     });
     expect(extracted.cues).toEqual([{ start: 0.08, end: 2.56, text: 'English subtitle' }]);
     expect(extracted.subtitleStatus).toBe('ok');
+  });
+
+  it('refreshes an expired Bilibili subtitle URL once for the same video and language', async () => {
+    const page = 'https://www.bilibili.com/video/BV1d4411i7KJ/';
+    installDom(page);
+    installMetaResponder({
+      state: { identityUrl: page, bilibiliCid: '90389713' },
+      dom: null,
+      subtitleSelection: { state: 'on', language: 'ai-zh' },
+    });
+    const player = (path: string) =>
+      JSON.stringify({
+        code: 0,
+        data: {
+          view_points: [{ content: 'Chapter', from: 0, to: 30 }],
+          subtitle: { subtitles: [{ lan: 'ai-zh', subtitle_url: '//aisubtitle.hdslb.com/bfs/ai_subtitle/' + path }] },
+        },
+      });
+    setResponses([{ url: 'https://api.bilibili.com/x/player/wbi/v2?cid=90389713', bodyText: player('expired') }]);
+    const fetchMock = vi.fn(async (url: string) => ({
+      ok: !url.endsWith('/expired'),
+      text: async () =>
+        url.includes('/x/player/wbi/v2')
+          ? player('fresh')
+          : JSON.stringify({ body: [{ from: 1, to: 2, content: 'fresh' }] }),
+    }));
+    vi.stubGlobal('fetch', fetchMock);
+    expect(await extractVideoTranscriptFromCurrentPage()).toMatchObject({
+      subtitleStatus: 'ok',
+      cues: [{ start: 1, end: 2, text: 'fresh' }],
+      chapters: [{ title: 'Chapter', startSeconds: 0, endSeconds: 30 }],
+    });
+    expect(fetchMock.mock.calls.map(([url]) => new URL(url).pathname)).toEqual([
+      '/bfs/ai_subtitle/expired',
+      '/x/player/wbi/v2',
+      '/bfs/ai_subtitle/fresh',
+    ]);
+  });
+
+  it('bounds failed index recovery and does not clear chapters on invalid response', async () => {
+    const page = 'https://www.bilibili.com/video/BV1d4411i7KJ/';
+    installDom(page);
+    installMetaResponder({
+      state: { identityUrl: page, bilibiliCid: '90389713' },
+      dom: null,
+      subtitleSelection: { state: 'on', language: 'ai-zh' },
+    });
+    const fetchMock = vi.fn(async () => ({ ok: true, text: async () => '{"code":-352}' }));
+    vi.stubGlobal('fetch', fetchMock);
+    expect(await extractVideoTranscriptFromCurrentPage()).toMatchObject({
+      subtitleStatus: 'unavailable',
+      chapters: null,
+      cues: [],
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
   it('does not fetch Bilibili subtitles when none is active', async () => {

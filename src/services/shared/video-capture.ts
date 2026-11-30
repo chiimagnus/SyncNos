@@ -25,35 +25,49 @@ export type VideoPageMetaCandidates = {
   state: VideoPageMetaCandidate | null;
   dom: VideoPageMetaCandidate | null;
   subtitleSelection: VideoSubtitleSelection;
+  response?: { key: string; bodyText: string };
 };
-
-export type VideoResponseKind = 'youtube-timedtext' | 'bilibili-player';
 
 export type VideoSubtitleStatus = 'ok' | 'empty' | 'off' | 'unavailable';
 
-export function classifyVideoResponseUrl(raw: unknown): VideoResponseKind | null {
-  const text = String(raw ?? '').trim();
-  if (!text) return null;
+export function bilibiliPlayerResponseKey(cid: string): string {
+  return /^\d+$/.test(cid) ? JSON.stringify(['bilibili-player', cid]) : '';
+}
 
+export function youtubeSubtitleResponseKey(
+  videoId: string,
+  selection: Extract<VideoSubtitleSelection, { state: 'on' }>,
+): string {
+  if (!videoId || !selection.language) return '';
+  return JSON.stringify([
+    'youtube-timedtext',
+    videoId,
+    selection.language,
+    selection.automatic === true,
+    selection.translatedLanguage || '',
+    selection.name || '',
+  ]);
+}
+
+export function videoResponseKey(raw: string): string {
   let url: URL;
   try {
-    url = new URL(text);
+    url = new URL(raw);
   } catch (_error) {
-    return null;
+    return '';
   }
-
-  if (url.protocol !== 'http:' && url.protocol !== 'https:') return null;
-
-  const host = url.hostname.toLowerCase();
-  const path = url.pathname.toLowerCase();
-
-  if ((host === 'youtube.com' || host === 'www.youtube.com') && path === '/api/timedtext') {
-    return 'youtube-timedtext';
+  if (url.protocol !== 'https:' || url.port || url.username || url.password) return '';
+  const params = url.searchParams;
+  if (url.hostname === 'api.bilibili.com' && url.pathname === '/x/player/wbi/v2') {
+    return bilibiliPlayerResponseKey(params.get('cid') || '');
   }
-
-  if (host === 'api.bilibili.com' && path === '/x/player/wbi/v2') {
-    return 'bilibili-player';
-  }
-
-  return null;
+  if ((url.hostname !== 'youtube.com' && url.hostname !== 'www.youtube.com') || url.pathname !== '/api/timedtext')
+    return '';
+  return youtubeSubtitleResponseKey(params.get('v') || '', {
+    state: 'on',
+    language: params.get('lang') || '',
+    automatic: params.get('kind') === 'asr',
+    translatedLanguage: params.get('tlang') || '',
+    name: params.get('name') || '',
+  });
 }

@@ -1,19 +1,12 @@
 import { canonicalizeVideoUrl, detectSupportedVideoPagePlatform } from '@services/url-cleaning/video-url';
 import {
-  classifyVideoResponseUrl,
+  bilibiliPlayerResponseKey,
+  videoResponseKey,
+  youtubeSubtitleResponseKey,
   type VideoPageMetaCandidate,
   type VideoPageMetaCandidates,
   type VideoSubtitleSelection,
 } from '@services/shared/video-capture';
-
-type InterceptedResponsePayload = {
-  __syncnos: true;
-  type: 'SYNCNOS_VIDEO_INTERCEPTED';
-  url: string;
-  pageUrl: string;
-  bodyText: string;
-  requestSequence: number;
-};
 
 type MetaRequestPayload = {
   __syncnos: true;
@@ -51,28 +44,57 @@ function resolveAbsoluteUrl(raw: unknown): string {
   }
 }
 
-function postIntercept(payload: Omit<InterceptedResponsePayload, '__syncnos' | 'type'>) {
-  try {
-    const current = canonicalizeVideoUrl(location.href);
-    if (canonicalizeVideoUrl(payload.pageUrl) !== current) return;
-    const params = new URL(payload.url).searchParams;
-    const kind = classifyVideoResponseUrl(payload.url);
-    if (kind === 'youtube-timedtext' && params.get('v') !== new URL(current).searchParams.get('v')) return;
-    if (kind === 'bilibili-player') {
-      const state = collectBilibiliStateCandidate();
-      if (state?.identityUrl === current && state.bilibiliCid && params.get('cid') !== state.bilibiliCid) return;
-    }
-    window.postMessage(
-      {
-        __syncnos: true,
-        type: 'SYNCNOS_VIDEO_INTERCEPTED',
-        ...payload,
-      } satisfies InterceptedResponsePayload,
-      '*',
-    );
-  } catch (_e) {
-    // ignore
+// The page owns network evidence for its lifetime. A reloaded extension can ask for it again.
+const responses = new Map<string, { sequence: number; bodyText: string | null }>();
+let requestSequence = 0;
+let cachedCharacters = 0;
+const RESPONSE_CACHE_CHARACTERS = 8 * 1024 * 1024;
+const RESPONSE_CACHE_KEYS = 32;
+
+function startResponse(key: string): number {
+  if (!key) return 0;
+  const previous = responses.get(key);
+  cachedCharacters -= previous?.bodyText?.length ?? 0;
+  responses.delete(key);
+  const sequence = ++requestSequence;
+  responses.set(key, { sequence, bodyText: null });
+  while (responses.size > RESPONSE_CACHE_KEYS) {
+    const oldest = responses.keys().next().value!;
+    cachedCharacters -= responses.get(oldest)?.bodyText?.length ?? 0;
+    responses.delete(oldest);
   }
+  return sequence;
+}
+
+function finishResponse(key: string, sequence: number, bodyText: string) {
+  const entry = responses.get(key);
+  if (!entry || entry.sequence !== sequence || entry.bodyText !== null) return;
+  entry.bodyText = bodyText;
+  cachedCharacters += bodyText.length;
+  // Keep a complete oversized response intact, rather than truncating subtitles.
+  while (cachedCharacters > RESPONSE_CACHE_CHARACTERS && responses.size > 1) {
+    const oldest = Array.from(responses.keys()).find((item) => item !== key)!;
+    cachedCharacters -= responses.get(oldest)?.bodyText?.length ?? 0;
+    responses.delete(oldest);
+  }
+}
+
+function currentResponse(meta: VideoPageMetaCandidates): VideoPageMetaCandidates['response'] {
+  const candidate = meta.state;
+  if (!candidate || candidate.identityUrl !== canonicalizeVideoUrl(location.href)) return undefined;
+  const platform = detectSupportedVideoPagePlatform(location.href);
+  const key =
+    platform === 'bilibili'
+      ? bilibiliPlayerResponseKey(candidate.bilibiliCid || '')
+      : platform === 'youtube' && meta.subtitleSelection?.state === 'on'
+        ? youtubeSubtitleResponseKey(new URL(candidate.identityUrl).searchParams.get('v') || '', meta.subtitleSelection)
+        : '';
+  const entry = responses.get(key);
+  if (entry?.bodyText == null) return undefined;
+  // Touch only the selected resource, not unrelated prefetches.
+  responses.delete(key);
+  responses.set(key, entry);
+  return { key, bodyText: entry.bodyText };
 }
 
 function collectYoutubeStateCandidate(): VideoPageMetaCandidate | null {
@@ -247,28 +269,33 @@ function collectMetaForPage(): VideoPageMetaCandidates {
   return { state: null, dom: null, subtitleSelection: null };
 }
 
-let requestSequence = 0;
-
 function wrapFetch() {
   const original = (globalThis as any).fetch;
   if (typeof original !== 'function') return;
 
   (globalThis as any).fetch = async function (...args: any[]) {
-    const pageUrl = String(location.href || '');
-    const sequence = ++requestSequence;
-    const response = await original.apply(this, args);
+    const key = videoResponseKey(resolveAbsoluteUrl(args[0]));
+    const sequence = startResponse(key);
+    let response: Response;
     try {
-      const url = resolveAbsoluteUrl(response?.url || args?.[0]);
-      if (!classifyVideoResponseUrl(url)) return response;
-      const cloned = response?.clone?.();
-      if (!cloned || typeof cloned.text !== 'function') return response;
-      void Promise.resolve(cloned.text())
-        .then((body) => {
-          postIntercept({ url, pageUrl, bodyText: String(body), requestSequence: sequence });
-        })
-        .catch(() => undefined);
+      response = await original.apply(this, args);
+    } catch (error) {
+      finishResponse(key, sequence, '');
+      throw error;
+    }
+    if (!key) return response;
+    try {
+      if (!response.ok || videoResponseKey(resolveAbsoluteUrl(response.url || args[0])) !== key) {
+        finishResponse(key, sequence, '');
+        return response;
+      }
+      const cloned = response.clone();
+      void cloned.text().then(
+        (body) => finishResponse(key, sequence, body),
+        () => finishResponse(key, sequence, ''),
+      );
     } catch (_error) {
-      // Observing responses must not change the site's fetch result.
+      finishResponse(key, sequence, '');
     }
     return response;
   };
@@ -296,38 +323,34 @@ function wrapXhr() {
   const originalSend = Xhr.prototype.send;
   if (typeof originalOpen !== 'function' || typeof originalSend !== 'function') return;
 
+  const requests = new WeakMap<object, string>();
   Xhr.prototype.open = function (...args: any[]) {
-    try {
-      (this as any).__syncnos_url = resolveAbsoluteUrl(args?.[1]);
-    } catch (_error) {
-      // ignore
-    }
-    return originalOpen.apply(this, args);
+    const result = originalOpen.apply(this, args);
+    requests.set(this, videoResponseKey(resolveAbsoluteUrl(args[1])));
+    return result;
   };
 
   Xhr.prototype.send = function (...args: any[]) {
-    try {
-      const url = String((this as any).__syncnos_url || '');
-      if (classifyVideoResponseUrl(url)) {
-        const pageUrl = String(location.href || '');
-        const sequence = ++requestSequence;
-        this.addEventListener(
-          'load',
-          () => {
-            try {
-              const bodyText = readXhrBody(this);
-              postIntercept({ url, pageUrl, bodyText, requestSequence: sequence });
-            } catch (_error) {
-              // ignore
-            }
-          },
-          { once: true } as any,
-        );
+    const key = requests.get(this) || '';
+    const sequence = startResponse(key);
+    const onLoadEnd = () => {
+      let body = '';
+      try {
+        const responseKey = this.responseURL ? videoResponseKey(this.responseURL) : key;
+        if (this.status >= 200 && this.status < 300 && responseKey === key) body = readXhrBody(this);
+      } catch (_error) {
+        // Invalid/failed response is evidence of failure, not an older successful result.
       }
-    } catch (_error) {
-      // ignore
+      finishResponse(key, sequence, body);
+    };
+    if (key) this.addEventListener('loadend', onLoadEnd, { once: true });
+    try {
+      return originalSend.apply(this, args);
+    } catch (error) {
+      if (key) this.removeEventListener('loadend', onLoadEnd);
+      finishResponse(key, sequence, '');
+      throw error;
     }
-    return originalSend.apply(this, args);
   };
 }
 
@@ -347,12 +370,14 @@ export default defineContentScript({
       if (!requestId) return;
 
       try {
+        const meta = collectMetaForPage();
+        const response = currentResponse(meta);
         window.postMessage(
           {
             __syncnos: true,
             type: 'SYNCNOS_VIDEO_META_RESPONSE',
             requestId,
-            meta: collectMetaForPage(),
+            meta: { ...meta, ...(response ? { response } : {}) },
           } satisfies MetaResponsePayload,
           '*',
         );
