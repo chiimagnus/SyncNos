@@ -75,7 +75,7 @@ export function AboutSection() {
         <SettingsFormRow label={t('angelsLinkLabel')} description={t('angelsCta')}>
           <SettingsExternalLink
             id="linkAboutAngels"
-            href="https://chiimagnus.github.io/SyncNos/#sponsors"
+            href="https://chiimagnus.notion.site/syncnos-angels"
             label={t('angelsLinkLabel')}
           />
         </SettingsFormRow>

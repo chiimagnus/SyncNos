@@ -190,6 +190,9 @@ describe('settings section definitions', () => {
       '#linkAboutSource, #linkAboutChangelog, #linkAboutGitHub, #linkAboutAngels',
     );
     expect(externalLinks).toHaveLength(4);
+    expect(document.querySelector('#linkAboutAngels')?.getAttribute('href')).toBe(
+      'https://chiimagnus.notion.site/syncnos-angels',
+    );
     expect(Array.from(externalLinks).every((link) => link.tagName === 'A')).toBe(true);
     expect(Array.from(externalLinks).every((link) => link.getAttribute('target') === '_blank')).toBe(true);
     for (const link of [help!, ...externalLinks]) {

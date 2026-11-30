@@ -532,6 +532,10 @@ section {
   color: var(--muted);
   font-size: 13px;
 }
+.copyright a {
+  text-decoration: underline;
+  text-underline-offset: 0.15em;
+}
 
 .js .reveal {
   opacity: 0;
@@ -589,118 +593,6 @@ section {
   }
   html {
     scroll-behavior: auto;
-  }
-}
-
-/* Sponsors — angel supporters thank-you band */
-.sponsors .sec-title {
-  margin-bottom: 20px;
-}
-.sponsors-lead {
-  color: var(--muted);
-  font-size: clamp(17px, 1.8vw, 19px);
-  max-width: 52ch;
-  margin: 0 0 44px;
-}
-.sponsors-grid {
-  column-count: 3;
-  column-gap: 18px;
-}
-.sponsor {
-  background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: 18px;
-  padding: 26px 28px;
-  box-shadow: var(--card-shadow);
-  margin: 0 0 18px;
-  break-inside: avoid;
-  display: block;
-}
-.sponsor:nth-child(3n + 2) {
-  background: var(--surface-2);
-}
-.sponsor-amt {
-  font-family: var(--serif);
-  font-weight: 600;
-  font-size: 26px;
-  line-height: 1;
-  color: var(--sky);
-  margin-bottom: 16px;
-}
-.sponsor blockquote {
-  font-family: var(--serif);
-  font-weight: 500;
-  font-size: 19px;
-  line-height: 1.55;
-  color: var(--ink);
-  margin: 0 0 18px;
-  flex: 1;
-}
-.sponsor-note {
-  font-size: 16px;
-  line-height: 1.6;
-  color: var(--muted);
-  margin: 0 0 18px;
-  flex: 1;
-}
-.sponsor figcaption {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 10px;
-  font-size: 14px;
-  letter-spacing: 0.03em;
-}
-.sp-name {
-  color: var(--sky);
-  font-weight: 500;
-}
-a.sp-name {
-  border-bottom: 1px solid transparent;
-  transition:
-    color 0.2s,
-    border-color 0.2s;
-}
-a.sp-name:hover {
-  color: var(--ink);
-  border-color: var(--sky);
-}
-.sp-date {
-  color: var(--muted);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-.sponsors-total {
-  margin: 28px 0 0;
-  font-family: var(--serif);
-  font-size: clamp(17px, 1.9vw, 20px);
-  color: var(--ink);
-}
-.sponsors-names {
-  margin-top: 14px;
-  color: var(--muted);
-  font-size: 15px;
-  line-height: 1.95;
-}
-.sponsors-names a {
-  color: var(--muted);
-  border-bottom: 1px solid var(--line);
-  transition:
-    color 0.2s,
-    border-color 0.2s;
-}
-.sponsors-names a:hover {
-  color: var(--ink);
-  border-color: var(--sky);
-}
-@media (max-width: 980px) {
-  .sponsors-grid {
-    column-count: 2;
-  }
-}
-@media (max-width: 640px) {
-  .sponsors-grid {
-    column-count: 1;
   }
 }
 
