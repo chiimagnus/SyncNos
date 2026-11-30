@@ -29,6 +29,7 @@ Enable **Group by domain** (off by default) to save notes such as `AI/chatgpt.co
 The source hostname keeps meaningful subdomains but drops `www.`; unusable hostnames leave the original folder unchanged.
 Attachments beside notes follow them, while custom attachment folders stay unchanged.
 Changing the switch migrates managed files on the next sync of each item.
+If a new path already contains different content, migration stops and keeps the original files and mapping.
 
 ## Sync and disconnect
 

@@ -414,7 +414,7 @@ describe('obsidian-sync-orchestrator', () => {
   });
 
   it.each([false, true])(
-    'keeps existing attachments and updates references after a folder change (valid remote metadata: %s)',
+    'updates attachment references only for owned notes (valid remote metadata: %s)',
     async (validMetadata) => {
       setupChromeStorage();
       const settingsStore = await loadModule('@services/sync/obsidian/settings-store.ts');
@@ -478,7 +478,17 @@ describe('obsidian-sync-orchestrator', () => {
       expect(vault.has(`SyncNos-WebArticles/${basename}-1.png`)).toBe(true);
 
       await settingsStore.saveObsidianSettings({ articleAttachmentFolder: 'images' });
-      expect((await orch.syncConversations({ conversationIds: [1] })).okCount).toBe(1);
+      const res = await orch.syncConversations({ conversationIds: [1] });
+      if (!validMetadata) {
+        expect(res.results[0]).toMatchObject({
+          ok: false,
+          error: 'Obsidian destination is not owned by this SyncNos record.',
+        });
+        expect(vault.has(`images/${basename}-1.png`)).toBe(false);
+        expect(methods.filter((method) => method === 'PUT')).toHaveLength(2);
+        return;
+      }
+      expect(res.okCount).toBe(1);
       expect(vault.has(`images/${basename}-1.png`)).toBe(true);
       expect(vault.has(`SyncNos-WebArticles/${basename}-1.png`)).toBe(true);
       expect(vault.get(`SyncNos-WebArticles/${basename}.md`)).toContain(`![image](../images/${basename}-1.png)`);

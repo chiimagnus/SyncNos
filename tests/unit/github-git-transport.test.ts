@@ -108,6 +108,31 @@ describe('github git transport staged path/delete resolver', () => {
     ).rejects.toMatchObject({ code: 'github_git_path_conflict' });
   });
 
+  it.each([
+    ['write', 'same', true],
+    ['write', 'different', false],
+    ['reuse', 'same', true],
+    ['reuse', 'different', false],
+  ] as const)(
+    'only adopts an existing new %s destination with matching content (%s)',
+    async (type, content, expected) => {
+      const { api } = createApi({
+        [ROOT]: tree([{ path: 'new.md', type: 'blob', sha: BLOB_1 }]),
+        [BLOB_1]: { encoding: 'base64', content: btoa('same') },
+      });
+      const operation =
+        type === 'write'
+          ? { type, path: 'new.md', content, requireAbsentOrSame: true as const }
+          : { type, path: 'new.md', sha: expected ? BLOB_1 : BLOB_2, requireAbsentOrSame: true as const };
+      const result = resolveGithubTreeOperations(
+        { repository: 'owner/repo', treeSha: ROOT, operations: [operation] },
+        api,
+      );
+      if (expected) await expect(result).resolves.toMatchObject({ operations: [operation] });
+      else await expect(result).rejects.toMatchObject({ code: 'github_git_path_conflict' });
+    },
+  );
+
   it('resolves nested owned deletes and caches shared subtrees by SHA', async () => {
     const { api, calls } = createApi({
       [ROOT]: tree([{ path: 'folder', type: 'tree', sha: TREE_A }]),

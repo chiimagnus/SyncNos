@@ -998,7 +998,20 @@ describe('GitHub Markdown production-chain integration', () => {
       (await orchestrator.sync({ conversationIds: [chat.id, article.id], mode: 'incremental' })).transportStatus,
     ).toBe('not_needed');
 
+    // A new destination is not owned merely because its filename matches the projection.
+    fakeGithub.externalWrite(baseArticlePath, 'Unrelated user file');
+    const beforeConflict = fakeGithub.syncRefUpdates;
+    const conflictMapping = (await backgroundStorage.getSyncMappingByConversation(Number(article.id)))?.mapping;
     await router.dispatch({ type: GITHUB_MESSAGE_TYPES.SAVE_SETTINGS, groupByDomain: false });
+    const conflict = await orchestrator.sync({ conversationIds: [article.id], mode: 'reconcile' });
+    expect(conflict.items[0]).toMatchObject({ status: 'failed', error: 'github_git_path_conflict' });
+    expect(fakeGithub.syncRefUpdates).toBe(beforeConflict);
+    expect(fakeGithub.readText(baseArticlePath)).toBe('Unrelated user file');
+    expect(fakeGithub.hasPath(markdownPath(groupedArticle))).toBe(true);
+    expect((await backgroundStorage.getSyncMappingByConversation(Number(article.id)))?.mapping).toEqual(
+      conflictMapping,
+    );
+    fakeGithub.externalDelete(baseArticlePath);
     const flattened = await orchestrator.sync({ conversationIds: [chat.id, article.id], mode: 'incremental' });
     expect(flattened.items.map((item) => item.status)).toEqual(['synced', 'synced']);
     expect(fakeGithub.syncRefUpdates).toBe(beforeGroup + 2);

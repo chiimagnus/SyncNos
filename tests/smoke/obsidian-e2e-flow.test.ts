@@ -104,6 +104,7 @@ describe('obsidian local rest api sync e2e flow (mock)', () => {
 
       if (method === 'PUT') {
         remoteExists = true;
+        remoteFrontmatter = { syncnos: { schemaVersion: 1, source: 'chatgpt', conversationKey: 'k1' } };
         remoteContent = String(init?.body || '');
         return new Response(JSON.stringify({ ok: true }), {
           status: 200,

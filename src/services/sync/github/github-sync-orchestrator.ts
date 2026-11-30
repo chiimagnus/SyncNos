@@ -104,7 +104,14 @@ function applyCollisionGuard(items: GithubSyncStagedItem[]): GithubStagedOperati
     for (const operation of item.operations) {
       const key = `${operation.path}\u0000${operationIdentity(item, operation)}`;
       const existing = deduped.get(key);
-      if (!existing || (existing.type === 'write' && operation.type === 'reuse')) deduped.set(key, operation);
+      const chosen = !existing || (existing.type === 'write' && operation.type === 'reuse') ? operation : existing;
+      const requireAbsentOrSame =
+        (existing?.type !== 'delete' && existing?.requireAbsentOrSame) ||
+        (operation.type !== 'delete' && operation.requireAbsentOrSame);
+      deduped.set(
+        key,
+        chosen.type !== 'delete' && requireAbsentOrSame ? { ...chosen, requireAbsentOrSame: true } : chosen,
+      );
     }
   }
   return [...deduped.values()];

@@ -34,7 +34,7 @@ describe('obsidian-note-path', () => {
     const resolved = await mod.resolveExistingNotePath({
       conversation: convo,
       noteJsonAccept: 'application/vnd.olrapi.note+json',
-      readSyncnosObject: () => ({ ok: false }),
+      readSyncnosObject: () => ({ ok: true, data: { source: convo.source, conversationKey: convo.conversationKey } }),
       client: {
         async getVaultFile(path: string) {
           if (path === mod.buildStableNotePath(convo)) {
@@ -137,6 +137,28 @@ describe('obsidian-note-path', () => {
         ok: false,
         error: { code: 'note_path_conflict' },
       });
+      // A conflicting destination must fail even if the old layout has disappeared.
+      files.delete(oldPath);
+      expect(await mod.resolveExistingNotePath(input)).toMatchObject({
+        ok: false,
+        error: { code: 'note_path_conflict' },
+      });
+      // All owned copies from interrupted title/layout changes are recovered.
+      files.set(expected, note);
+      files.set(oldPath, note);
+      const olderCurrent = mod.buildStableNotePath({ ...conversation, title: 'Earlier Current' }, { groupByDomain });
+      const olderOther = mod.buildStableNotePath(
+        { ...conversation, title: 'Earlier Other' },
+        { groupByDomain: !groupByDomain },
+      );
+      files.set(olderCurrent, note);
+      files.set(olderOther, note);
+      const recovered = await mod.resolveExistingNotePath(input);
+      expect(recovered).toMatchObject({ ok: true, resolvedFilePath: expected });
+      expect(new Set(recovered.obsoleteFilePaths)).toEqual(new Set([oldPath, olderCurrent, olderOther]));
+      expect(recovered.obsoleteFilePaths).not.toContain(unrelatedPath);
+      files.delete(olderCurrent);
+      files.delete(olderOther);
       files.delete(expected);
       files.delete(oldPath);
       expect(await mod.resolveExistingNotePath(input)).toMatchObject({

@@ -1,3 +1,4 @@
+import { readSyncnosObject as readDefaultSyncnosObject } from '@services/sync/shared/remote-markdown-metadata';
 import { resolveMarkdownFolder } from '@services/sync/shared/markdown-attachment-path';
 import { conversationKinds as builtInConversationKinds } from '@services/protocols/conversation-kinds.ts';
 import {
@@ -70,179 +71,93 @@ async function findExistingNoteInFolder({
   folderByKindId,
   defaultFolder,
   groupByDomain,
-  readSyncnosObject,
-  requireOwnership = false,
-}: ResolveExistingNotePathInput & { requireOwnership?: boolean }) {
+  readSyncnosObject = readDefaultSyncnosObject,
+  findObsolete = false,
+  isDestination = true,
+}: ResolveExistingNotePathInput & { isDestination?: boolean }) {
   const convo = conversation || {};
-  const desiredFilePath = buildStableNotePath(convo, { folderByKindId, defaultFolder, groupByDomain });
-  const desiredFolder = (() => {
-    const p = safeString(desiredFilePath);
-    const idx = p.lastIndexOf('/');
-    return idx > 0 ? p.slice(0, idx) : '';
-  })();
-  const legacyHashFilePath = buildLegacyHashNotePath(convo, { folderByKindId, defaultFolder, groupByDomain });
+  const opts = { folderByKindId, defaultFolder, groupByDomain };
+  const desiredFilePath = buildStableNotePath(convo, opts);
+  const folder = folderForConversation(convo, opts);
+  const legacyPath = buildLegacyHashNotePath(convo, opts);
   const stableId = stableConversationId10(convo);
   const accept = safeString(noteJsonAccept) || 'application/vnd.olrapi.note+json';
+  const matches: { path: string; note: any; matchedBy: 'stable' | 'legacy' | 'candidate' }[] = [];
+
+  const failed = (error: any) => ({ ok: false as const, desiredFilePath, resolvedFilePath: '', found: false, error });
+  const found = () => {
+    const first = matches[0];
+    return {
+      ok: true as const,
+      desiredFilePath,
+      resolvedFilePath: first?.path || desiredFilePath,
+      found: !!first,
+      matchedBy: first?.matchedBy || 'missing',
+      note: first?.note || null,
+      obsoleteFilePaths: matches.slice(1).map((match) => match.path),
+    };
+  };
 
   if (!client || typeof client.getVaultFile !== 'function') {
-    return {
-      ok: false,
-      desiredFilePath,
-      resolvedFilePath: '',
-      found: false,
-      error: {
-        code: 'invalid_client',
-        message: 'Obsidian client is unavailable.',
-      },
-    };
+    return failed({ code: 'invalid_client', message: 'Obsidian client is unavailable.' });
   }
 
-  async function tryGetNote(path: string) {
-    const filePath = safeString(path);
-    if (!filePath) return { ok: true, found: false, path: '' };
-
-    const res = await client.getVaultFile(filePath, { accept });
-    if (res && res.ok) {
-      return {
-        ok: true,
-        found: true,
-        path: filePath,
-        data: res.data,
-      };
+  const checked = new Set<string>();
+  async function inspect(path: string, matchedBy: 'stable' | 'legacy' | 'candidate') {
+    if (checked.has(path)) return null;
+    checked.add(path);
+    const res = await client.getVaultFile(path, { accept });
+    if (!res?.ok) {
+      if (res?.status === 404 || safeString(res?.error?.code) === 'not_found') return null;
+      return (
+        res?.error || { code: 'http_error', status: Number(res?.status) || 0, message: 'Obsidian request failed.' }
+      );
     }
-    if (res && (res.status === 404 || safeString(res?.error?.code) === 'not_found')) {
-      return { ok: true, found: false, path: filePath };
-    }
-    return {
-      ok: false,
-      found: false,
-      path: filePath,
-      error: res?.error || {
-        code: 'http_error',
-        status: Number(res?.status) || 0,
-        message: 'Obsidian request failed.',
-      },
-    };
-  }
-
-  function ownsNote(note: any) {
-    const parsed = readSyncnosObject?.(note?.frontmatter);
-    return (
+    const parsed = readSyncnosObject(res.data?.frontmatter);
+    const owned =
       parsed?.ok === true &&
       safeString(parsed.data?.source) === safeString(convo.source) &&
-      safeString(parsed.data?.conversationKey) === safeString(convo.conversationKey)
+      safeString(parsed.data?.conversationKey) === safeString(convo.conversationKey);
+    if (owned) matches.push({ path, note: res.data, matchedBy });
+    else if (isDestination && path === desiredFilePath) {
+      return { code: 'note_path_conflict', message: 'Obsidian destination is not owned by this SyncNos record.' };
+    }
+    return null;
+  }
+
+  const destinationError = await inspect(desiredFilePath, 'stable');
+  if (destinationError) return failed(destinationError);
+  if (matches.length && !findObsolete) return found();
+  if (!matches.length) {
+    const legacyError = await inspect(legacyPath, 'legacy');
+    if (legacyError) return failed(legacyError);
+    if (matches.length && !findObsolete) return found();
+  }
+
+  if (typeof client.listVaultDir !== 'function') return found();
+  const list = await client.listVaultDir(folder);
+  if (!list?.ok && Number(list?.status) !== 404 && safeString(list?.error?.code) !== 'not_found') {
+    return failed(
+      list?.error || {
+        code: 'http_error',
+        status: Number(list?.status) || 0,
+        message: 'Failed to list Obsidian folder.',
+      },
     );
   }
-
-  const desiredResult = await tryGetNote(desiredFilePath);
-  if (!desiredResult.ok) {
-    return {
-      ok: false,
-      desiredFilePath,
-      resolvedFilePath: '',
-      found: false,
-      error: desiredResult.error,
-    };
+  const files = list?.ok && Array.isArray(list.data?.files) ? list.data.files : [];
+  const suffix = `-${stableId}.md`.toLowerCase();
+  for (const entry of files) {
+    const value = safeString(entry);
+    const filename = value.startsWith(folder + '/') ? value.slice(folder.length + 1) : value;
+    if (filename.includes('/') || filename.includes('\\')) continue;
+    const path = `${folder}/${filename}`;
+    if (path !== legacyPath && !filename.toLowerCase().endsWith(suffix)) continue;
+    const error = await inspect(path, path === legacyPath ? 'legacy' : 'candidate');
+    if (error) return failed(error);
+    if (matches.length && !findObsolete) return found();
   }
-  if (desiredResult.found && (!requireOwnership || ownsNote(desiredResult.data))) {
-    return {
-      ok: true,
-      desiredFilePath,
-      resolvedFilePath: desiredFilePath,
-      found: true,
-      matchedBy: 'stable',
-      note: desiredResult.data || null,
-    };
-  }
-
-  if (legacyHashFilePath && legacyHashFilePath !== desiredFilePath) {
-    const legacyResult = await tryGetNote(legacyHashFilePath);
-    if (!legacyResult.ok) {
-      return {
-        ok: false,
-        desiredFilePath,
-        resolvedFilePath: '',
-        found: false,
-        error: legacyResult.error,
-      };
-    }
-    if (legacyResult.found && (!requireOwnership || ownsNote(legacyResult.data))) {
-      return {
-        ok: true,
-        desiredFilePath,
-        resolvedFilePath: legacyHashFilePath,
-        found: true,
-        matchedBy: 'legacy',
-        note: legacyResult.data || null,
-      };
-    }
-  }
-
-  if (
-    desiredFolder &&
-    stableId &&
-    typeof client.listVaultDir === 'function' &&
-    typeof readSyncnosObject === 'function'
-  ) {
-    const listRes = await client.listVaultDir(desiredFolder);
-    if (!listRes?.ok && Number(listRes?.status) !== 404 && safeString(listRes?.error?.code) !== 'not_found') {
-      return {
-        ok: false,
-        desiredFilePath,
-        resolvedFilePath: '',
-        found: false,
-        error: listRes?.error || {
-          code: 'http_error',
-          status: Number(listRes?.status) || 0,
-          message: 'Failed to list Obsidian folder.',
-        },
-      };
-    }
-
-    const files = listRes?.ok && Array.isArray((listRes.data as any)?.files) ? (listRes.data as any).files : [];
-    const suffix = `-${stableId}.md`.toLowerCase();
-    const candidates = files
-      .map((entry: unknown) => safeString(entry))
-      .filter((entry: string) => !!entry && !entry.endsWith('/') && entry.toLowerCase().endsWith(suffix));
-
-    for (const entry of candidates) {
-      const filename = entry.startsWith(desiredFolder + '/') ? entry.slice(desiredFolder.length + 1) : entry;
-      if (filename.includes('/') || filename.includes('\\') || filename === '.' || filename === '..') continue;
-      const fullPath = `${desiredFolder}/${filename}`;
-      if (!fullPath || fullPath === desiredFilePath) continue;
-      const candidateResult = await tryGetNote(fullPath);
-      if (!candidateResult.ok) {
-        return {
-          ok: false,
-          desiredFilePath,
-          resolvedFilePath: '',
-          found: false,
-          error: candidateResult.error,
-        };
-      }
-      if (!candidateResult.found) continue;
-
-      if (ownsNote(candidateResult.data)) {
-        return {
-          ok: true,
-          desiredFilePath,
-          resolvedFilePath: fullPath,
-          found: true,
-          matchedBy: 'candidate',
-          note: candidateResult.data || null,
-        };
-      }
-    }
-  }
-
-  return {
-    ok: true,
-    desiredFilePath,
-    resolvedFilePath: desiredFilePath,
-    found: false,
-    matchedBy: 'missing',
-    note: null,
-  };
+  return found();
 }
 
 async function resolveExistingNotePath(input: ResolveExistingNotePathInput) {
@@ -251,26 +166,14 @@ async function resolveExistingNotePath(input: ResolveExistingNotePathInput) {
   const otherOptions = { ...input, groupByDomain: !input.groupByDomain };
   if (buildStableNotePath(input.conversation, otherOptions) === current.desiredFilePath) return current;
 
-  const other = await findExistingNoteInFolder({ ...otherOptions, requireOwnership: true });
+  const other = await findExistingNoteInFolder({ ...otherOptions, isDestination: false });
   if (!other.ok) return { ...other, desiredFilePath: current.desiredFilePath };
   if (!other.found) return current;
   if (!current.found) return { ...other, desiredFilePath: current.desiredFilePath };
-
-  const metadata = input.readSyncnosObject?.(current.note?.frontmatter);
-  if (
-    metadata?.ok !== true ||
-    safeString(metadata.data?.source) !== safeString(input.conversation?.source) ||
-    safeString(metadata.data?.conversationKey) !== safeString(input.conversation?.conversationKey)
-  ) {
-    return {
-      ok: false,
-      found: false,
-      desiredFilePath: current.desiredFilePath,
-      resolvedFilePath: '',
-      error: { code: 'note_path_conflict', message: 'Obsidian destination is not owned by this SyncNos record.' },
-    };
-  }
-  return { ...current, obsoleteFilePaths: [other.resolvedFilePath] };
+  return {
+    ...current,
+    obsoleteFilePaths: [...current.obsoleteFilePaths, other.resolvedFilePath, ...other.obsoleteFilePaths],
+  };
 }
 
 export {

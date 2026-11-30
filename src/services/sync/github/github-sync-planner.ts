@@ -105,6 +105,7 @@ export function planGithubConversationSync(input: {
   for (const [path, row] of Object.entries(current)) {
     const old = sameTarget ? previous[path] : undefined;
     const sameContent = !!old && old.kind === row.kind && old.contentHash === row.contentHash;
+    const ownership = old?.kind === row.kind ? {} : { requireAbsentOrSame: true as const };
 
     if (row.kind === 'markdown') {
       if (sameContent && old) {
@@ -126,16 +127,16 @@ export function planGithubConversationSync(input: {
           : undefined;
         if (renamed) {
           row.sha = renamed[1].sha;
-          operations.push({ type: 'reuse', path, sha: renamed[1].sha });
+          operations.push({ type: 'reuse', path, sha: renamed[1].sha, ...ownership });
         } else {
-          operations.push({ type: 'write', path, content: projection.markdownText });
+          operations.push({ type: 'write', path, content: projection.markdownText, ...ownership });
         }
       }
       continue;
     }
 
     if (sameContent && input.mode === 'incremental') continue;
-    operations.push({ type: 'reuse', path, sha: row.sha });
+    operations.push({ type: 'reuse', path, sha: row.sha, ...ownership });
   }
 
   if (sameTarget) {
