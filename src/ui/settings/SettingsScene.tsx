@@ -141,20 +141,10 @@ export function SettingsScene(props: SettingsSceneProps) {
     setObsidianApiKeyDraft,
     obsidianApiKeyPresent,
     obsidianApiKeyMasked,
-    obsidianGroupByDomain,
+    obsidianPaths,
     onToggleObsidianDomainGrouping,
-    obsidianChatFolder,
-    setObsidianChatFolder,
-    obsidianArticleFolder,
-    setObsidianArticleFolder,
-    obsidianVideoFolder,
-    setObsidianVideoFolder,
-    obsidianChatAttachmentFolder,
-    setObsidianChatAttachmentFolder,
-    obsidianArticleAttachmentFolder,
-    setObsidianArticleAttachmentFolder,
-    obsidianVideoAttachmentFolder,
-    setObsidianVideoAttachmentFolder,
+    onChangeObsidianPath,
+    onSaveObsidianPath,
     obsidianStatus,
     onSaveObsidianSettings,
     onTestObsidianConnection,
@@ -373,25 +363,15 @@ export function SettingsScene(props: SettingsSceneProps) {
           apiKeyDraft={obsidianApiKeyDraft}
           apiKeyPresent={obsidianApiKeyPresent}
           apiKeyMasked={obsidianApiKeyMasked}
-          groupByDomain={obsidianGroupByDomain}
+          paths={obsidianPaths}
           onToggleDomainGrouping={onToggleObsidianDomainGrouping}
-          chatFolder={obsidianChatFolder}
-          articleFolder={obsidianArticleFolder}
-          videoFolder={obsidianVideoFolder}
-          chatAttachmentFolder={obsidianChatAttachmentFolder}
-          articleAttachmentFolder={obsidianArticleAttachmentFolder}
-          videoAttachmentFolder={obsidianVideoAttachmentFolder}
+          onChangePath={onChangeObsidianPath}
+          onSavePath={onSaveObsidianPath}
           statusText={obsidianStatus}
           obsidianLogoUrl={getURL('icons/obsidian.svg' as any)}
           onChangeApiBaseUrl={setObsidianApiBaseUrl}
           onChangeAuthHeaderName={setObsidianAuthHeaderName}
           onChangeApiKeyDraft={setObsidianApiKeyDraft}
-          onChangeChatFolder={setObsidianChatFolder}
-          onChangeArticleFolder={setObsidianArticleFolder}
-          onChangeVideoFolder={setObsidianVideoFolder}
-          onChangeChatAttachmentFolder={setObsidianChatAttachmentFolder}
-          onChangeArticleAttachmentFolder={setObsidianArticleAttachmentFolder}
-          onChangeVideoAttachmentFolder={setObsidianVideoAttachmentFolder}
           onToggleSyncEnabled={(enabled) => {
             void onToggleObsidianSyncEnabled(enabled);
           }}

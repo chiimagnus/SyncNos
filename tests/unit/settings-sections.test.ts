@@ -522,11 +522,11 @@ describe('settings section definitions', () => {
     setupDom();
     const root = ReactDOM.createRoot(document.getElementById('root')!);
     const onTest = vi.fn();
-    const onChangeChatAttachmentFolder = vi.fn();
+    const onChangePath = vi.fn();
+    const onSavePath = vi.fn();
 
     const baseProps: Parameters<typeof ObsidianSettingsSection>[0] = {
       busy: false,
-      groupByDomain: false,
       onToggleDomainGrouping: vi.fn(),
       syncEnabled: true,
       autoSyncEnabled: false,
@@ -535,23 +535,22 @@ describe('settings section definitions', () => {
       apiKeyDraft: '',
       apiKeyPresent: false,
       apiKeyMasked: '',
-      chatFolder: 'SyncNos-AIChats',
-      articleFolder: 'SyncNos-WebArticles',
-      videoFolder: 'SyncNos-Videos',
-      chatAttachmentFolder: 'Assets',
-      articleAttachmentFolder: 'Assets',
-      videoAttachmentFolder: '.',
+      paths: {
+        groupByDomain: false,
+        chatFolder: 'SyncNos-AIChats',
+        articleFolder: 'SyncNos-WebArticles',
+        videoFolder: 'SyncNos-Videos',
+        chatAttachmentFolder: 'Assets',
+        articleAttachmentFolder: 'Assets',
+        videoAttachmentFolder: '.',
+      },
       statusText: '',
       obsidianLogoUrl: 'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg"/>',
       onChangeApiBaseUrl: () => {},
       onChangeAuthHeaderName: () => {},
       onChangeApiKeyDraft: () => {},
-      onChangeChatFolder: () => {},
-      onChangeArticleFolder: () => {},
-      onChangeVideoFolder: () => {},
-      onChangeChatAttachmentFolder,
-      onChangeArticleAttachmentFolder: () => {},
-      onChangeVideoAttachmentFolder: () => {},
+      onChangePath,
+      onSavePath,
       onToggleSyncEnabled: () => {},
       onToggleAutoSyncEnabled: () => {},
       onSave: () => {},
@@ -593,7 +592,8 @@ describe('settings section definitions', () => {
     act(() => groupToggle.click());
     expect(baseProps.onToggleDomainGrouping).toHaveBeenCalledWith(true);
     act(() => chatAttachmentInput!.dispatchEvent(new window.FocusEvent('focusout', { bubbles: true })));
-    expect(onChangeChatAttachmentFolder).not.toHaveBeenCalled();
+    expect(onChangePath).not.toHaveBeenCalled();
+    expect(onSavePath).toHaveBeenCalledWith('chatAttachmentFolder');
     const section = document.querySelector('section[aria-label="Obsidian"]');
     const header = section?.querySelector('.settings-form-row');
     const testButton = Array.from(header?.querySelectorAll('button') || []).find(
