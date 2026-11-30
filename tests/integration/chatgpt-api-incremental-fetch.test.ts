@@ -416,6 +416,82 @@ describe('ChatGPT Advanced end-to-end incremental fetch', () => {
     }
   });
 
+  it('revalidates old execution-turn checkpoints and reconciles interrupted message identities', async () => {
+    const router = createBackgroundRouter({
+      fallback: (message: any) => ({ ok: false, error: { message: `unknown: ${message.type}` } }),
+    });
+    registerConversationHandlers(router as any, {
+      onConversationChanged: async () => {},
+      onRemoteCleanupPending: async () => {},
+      scheduleImageBackfill: async () => {},
+    });
+    const capture = createCurrentPageCaptureService({
+      runtime: { send: (type, payload) => router.dispatch({ type, ...payload }) },
+      collectorsRegistry: { pickActive: () => ({ id: 'chatgpt', collector: { isCaptureAvailable: () => true } }) },
+      videoCapture: { captureVideoTranscript: vi.fn() as any },
+    });
+    const conversation = await upsertConversation({ sourceType: 'chat', source: 'chatgpt', conversationKey });
+    const id = Number(conversation.id);
+    const user = node('u2', 'user', 'Interruption', 'p1');
+    const legacyBytes = new TextEncoder().encode(
+      JSON.stringify(['Interruption', ['text', ['Interruption']], 'p1', []]),
+    );
+    const legacyHash = await crypto.subtle.digest('SHA-256', legacyBytes);
+    const legacySignature = Array.from(new Uint8Array(legacyHash), (byte) => byte.toString(16).padStart(2, '0')).join(
+      '',
+    );
+    await syncConversationMessages(
+      id,
+      [
+        { messageKey: 'u1', role: 'user', contentMarkdown: 'Original request', sequence: 0 },
+        {
+          messageKey: 'chatgpt-turn:execution',
+          role: 'assistant',
+          contentMarkdown: 'Previously saved progress',
+          sequence: 1,
+        },
+        { messageKey: 'u2', role: 'user', contentMarkdown: 'Interruption', sequence: 2 },
+        { messageKey: 'a2', role: 'assistant', contentMarkdown: 'Previous answer', sequence: 3 },
+      ],
+      { mode: 'snapshot', checkpoint: { lastUserKey: 'u2', userSignature: legacySignature, includeThinking: true } },
+    );
+    const turn = (raw: Node) => ({ ...raw, metadata: { ...raw.metadata, turn_id: 'execution' } });
+    const older = [
+      node('u1', 'user', 'Original request'),
+      { ...turn(node('p1', 'assistant', 'First progress', 'u1')), channel: 'commentary' },
+    ];
+    const final = { ...turn(node('a2', 'assistant', 'Final answer', 'u2')), end_turn: true };
+    const head = [turn(user), final];
+    api.requestPage.mockImplementation(async (request: { before?: string; numTurns: number }) => {
+      const messages = request.numTurns === 1 ? [final] : request.before ? older : head;
+      return {
+        conversation_id: conversationKey,
+        current_node: final.id,
+        messages,
+        page_info: {
+          start_cursor: messages[0]!.id,
+          end_cursor: messages.at(-1)!.id,
+          has_previous_page: request.numTurns !== 1 && !request.before,
+        },
+      };
+    });
+    const result = await capture.captureCurrentPage();
+    expect(result).toMatchObject({ conversationId: id, captureCompleteness: 'complete' });
+    expect(api.requestPage.mock.calls.some(([request]) => request.before === 'u2')).toBe(true);
+    const saved = await getMessagesByConversationId(id);
+    expect(saved.map((item) => item.messageKey)).toEqual(['u1', 'chatgpt-turn:u1', 'u2', 'a2']);
+    expect(saved[1]?.contentMarkdown).toContain('First progress');
+    expect(saved[3]?.contentMarkdown).toBe('Final answer');
+    expect(
+      (await getConversationBySourceConversationKey('chatgpt', conversationKey))?.chatgptApiCheckpoint?.userSignature,
+    ).not.toBe(legacySignature);
+
+    api.requestPage.mockClear();
+    await capture.captureCurrentPage();
+    expect(api.requestPage.mock.calls.map(([request]) => request.numTurns)).toEqual([10, 1]);
+    expect(await getMessagesByConversationId(id)).toEqual(saved);
+  });
+
   it('does not let a stale completed full capture erase a concurrent newer local snapshot', async () => {
     const router = createBackgroundRouter({
       fallback: (message: any) => ({ ok: false, error: { message: `unknown: ${message.type}` } }),
@@ -556,7 +632,9 @@ describe('ChatGPT Advanced end-to-end incremental fetch', () => {
       sequence: i,
       updatedAt: i + 1,
     }));
-    const encoded = new TextEncoder().encode(JSON.stringify(['message-9998', ['text', ['message-9998']], 'm9997', []]));
+    const encoded = new TextEncoder().encode(
+      JSON.stringify(['message-boundary-v2', 'message-9998', ['text', ['message-9998']], 'm9997', []]),
+    );
     const hash = await crypto.subtle.digest('SHA-256', encoded);
     const signature = Array.from(new Uint8Array(hash), (byte) => byte.toString(16).padStart(2, '0')).join('');
     await syncConversationMessages(conversationId, firstTenThousand, {

@@ -7,8 +7,6 @@ import {
   chatgptFileIdFromAssetPointer,
 } from '@services/shared/chatgpt-image-identity';
 
-type ChatgptApiCurrentTurnState = 'finalized' | 'open' | 'unknown';
-
 export type ChatgptApiSnapshotResult = { snapshot: any };
 
 type PendingImage = {
@@ -25,7 +23,7 @@ type PendingAuxiliary = {
 const SCHEMA_DRIFT_REASON = 'chatgpt_api_schema_drift_partial';
 const UNOWNED_AUXILIARY_REASON = 'chatgpt_api_unowned_auxiliary_omitted';
 const UNFINISHED_TURN_REASON = 'chatgpt_api_unfinished_turn_partial';
-export const CHATGPT_API_PROVISIONAL_TURN_KEY_PREFIX = 'chatgpt-turn:';
+const CHATGPT_API_AUXILIARY_KEY_PREFIX = 'chatgpt-turn:';
 type SchemaDriftReporter = () => void;
 
 function apiSnapshotError(code: string): Error & { code: string } {
@@ -535,47 +533,19 @@ function currentPageMessages(raw: unknown, currentNode: unknown): any[] {
   return raw;
 }
 
-function currentTurnInfo(branch: any[]): {
-  state: ChatgptApiCurrentTurnState;
-  turnId: string;
-} {
-  let executionTurnId = '';
-  for (let index = branch.length - 1; index >= 0; index -= 1) {
-    const message = branch[index];
-    if (!message || isHidden(message) || contentType(message) === 'model_editable_context') continue;
-    const role = messageRole(message);
-    if (role === 'system' || role === 'developer') continue;
-    const turnId = messageTurnId(message);
-
-    // Tool pipeline nodes can trail a user-visible turn without proving that the turn is still open.
-    if (role === 'tool' || (role === 'assistant' && message.recipient !== 'all')) {
-      if (!executionTurnId && turnId) executionTurnId = turnId;
-      continue;
-    }
-    if (role === 'user') {
-      return executionTurnId ? { state: 'unknown', turnId: executionTurnId } : { state: 'open', turnId };
-    }
-    if (role !== 'assistant') return { state: 'unknown', turnId: turnId || executionTurnId };
-
-    if (message.channel !== 'final') return { state: 'open', turnId: turnId || executionTurnId };
-    const status = stableString(message.status).toLowerCase();
-    const isComplete = message?.metadata?.is_complete;
-    if (isComplete === true || status === 'finished_successfully') return { state: 'finalized', turnId };
-    if (isComplete === false || status === 'in_progress' || status === 'streaming') return { state: 'open', turnId };
-    return { state: 'unknown', turnId };
-  }
-  return { state: 'unknown', turnId: executionTurnId };
-}
-
 export function hasUnfinishedChatgptApiExecution(branch: any[]): boolean {
   const lastUserIndex = branch.findLastIndex((message) => messageRole(message) === 'user' && !isHidden(message));
   const latestTurn = branch.slice(lastUserIndex + 1);
   const lastFinalIndex = latestTurn.findLastIndex(
     (message) =>
+      !isHidden(message) &&
       messageRole(message) === 'assistant' &&
       message.recipient === 'all' &&
       message.channel === 'final' &&
       message.end_turn !== false &&
+      message.metadata?.is_complete !== false &&
+      message.status !== 'in_progress' &&
+      message.status !== 'streaming' &&
       (message.status === 'finished_successfully' ||
         message.metadata?.is_complete === true ||
         message.end_turn === true),
@@ -586,7 +556,7 @@ export function hasUnfinishedChatgptApiExecution(branch: any[]): boolean {
       (message) =>
         !isHidden(message) &&
         messageRole(message) === 'assistant' &&
-        ((message.end_turn === false && (message.recipient !== 'all' || message.channel === 'final')) ||
+        (message.end_turn === false ||
           message.status === 'in_progress' ||
           message.status === 'streaming' ||
           message.metadata?.is_complete === false),
@@ -630,14 +600,13 @@ export function buildChatgptApiSnapshot(input: {
   if (!responseId || responseId !== conversationId) throw apiSnapshotError('conversation_identity_mismatch');
 
   const branch = currentPageMessages(input.data?.messages, input.data?.current_node);
-  const backendCurrentTurn = currentTurnInfo(branch);
   const capturedAt = Number.isFinite(input.capturedAt) ? Number(input.capturedAt) : Date.now();
   const messages: any[] = [];
   const seenMessageKeys = new Set<string>();
   const partialReasons = new Set<string>();
   let pendingAuxiliary: PendingAuxiliary[] = [];
   let pendingImages: PendingImage[] = [];
-  let precedingUserId = '';
+  let precedingMessageId = '';
 
   const markSchemaDrift = () => partialReasons.add(SCHEMA_DRIFT_REASON);
   const markUnownedAuxiliary = () => partialReasons.add(UNOWNED_AUXILIARY_REASON);
@@ -675,25 +644,20 @@ export function buildChatgptApiSnapshot(input: {
     }
   };
 
-  const flushPendingStableTurn = () => {
+  const flushPendingAtMessageBoundary = () => {
     flushPendingImages();
     if (!pendingAuxiliary.length) return;
-    const turnId = pendingAuxiliary[0]?.turnId || '';
-    const ownsOneStableTurn = !!turnId && pendingAuxiliary.every((item) => item.turnId === turnId);
-    const ownsPrecedingUser = !!precedingUserId && pendingAuxiliary.every((item) => !item.turnId);
-    const ownerId = ownsOneStableTurn ? turnId : ownsPrecedingUser ? precedingUserId : '';
     const markdown = appendBlocks(pendingAuxiliary.map((item) => item.markdown));
     pendingAuxiliary = [];
-    if (!ownerId || !markdown) {
+    // Execution turn ids can span several independent user and assistant messages.
+    // The preceding durable message is the boundary of this auxiliary-only group.
+    if (!precedingMessageId || !markdown) {
       markUnownedAuxiliary();
       return;
     }
 
-    const key = `${CHATGPT_API_PROVISIONAL_TURN_KEY_PREFIX}${ownerId}`;
-    if (seenMessageKeys.has(key)) {
-      markSchemaDrift();
-      return;
-    }
+    const key = `${CHATGPT_API_AUXILIARY_KEY_PREFIX}${precedingMessageId}`;
+    if (seenMessageKeys.has(key)) throw apiSnapshotError('chatgpt_api_duplicate_projected_message_key');
     seenMessageKeys.add(key);
     messages.push({
       messageKey: key,
@@ -728,14 +692,14 @@ export function buildChatgptApiSnapshot(input: {
     if (type === 'model_editable_context') continue;
 
     if (role === 'user') {
-      // A later user message proves the preceding assistant turn is closed even when ChatGPT never emitted a final node.
-      // Keep its visible reasoning/progress under the stable turn id instead of discarding it.
-      flushPendingStableTurn();
+      // A user interruption closes the preceding visible message group even when the execution turn continues.
+      flushPendingAtMessageBoundary();
       if (!id) {
         markSchemaDrift();
         continue;
       }
       if (type !== 'text' && type !== 'multimodal_text') markSchemaDrift();
+      precedingMessageId = id;
       const parts = currentParts(message, markSchemaDrift);
       const images = collectMessageImages(message, markSchemaDrift);
       const attachments = currentAttachments(message, markSchemaDrift);
@@ -749,7 +713,6 @@ export function buildChatgptApiSnapshot(input: {
       const hasOpaquePayload = parts.length > 0 || attachments.length > 0;
       if (!markdown && !hasOpaquePayload) continue;
       if (seenMessageKeys.has(id)) throw apiSnapshotError('duplicate_message_key');
-      precedingUserId = id;
       seenMessageKeys.add(id);
       messages.push({
         messageKey: id,
@@ -788,11 +751,7 @@ export function buildChatgptApiSnapshot(input: {
           pendingImages = [];
           imageOwnerKey = '';
         }
-        const ownerKey =
-          imageOwnerKey ||
-          (backendCurrentTurn.state === 'open' && turnId && turnId === backendCurrentTurn.turnId
-            ? `${CHATGPT_API_PROVISIONAL_TURN_KEY_PREFIX}${turnId}`
-            : id);
+        const ownerKey = imageOwnerKey || id;
         if (!ownerKey) {
           markSchemaDrift();
           flushPendingWithoutOwner();
@@ -811,6 +770,7 @@ export function buildChatgptApiSnapshot(input: {
           sequence: messages.length,
           updatedAt: capturedAt,
         });
+        precedingMessageId = id;
         pendingAuxiliary = [];
         pendingImages = [];
         continue;
@@ -842,6 +802,7 @@ export function buildChatgptApiSnapshot(input: {
         sequence: messages.length,
         updatedAt: capturedAt,
       });
+      precedingMessageId = id;
       continue;
     }
 
@@ -868,7 +829,7 @@ export function buildChatgptApiSnapshot(input: {
     markSchemaDrift();
   }
 
-  flushPendingStableTurn();
+  flushPendingAtMessageBoundary();
   if (!messages.length) throw apiSnapshotError('no_visible_messages');
 
   const title = stableString(input.data?.title) || 'ChatGPT';

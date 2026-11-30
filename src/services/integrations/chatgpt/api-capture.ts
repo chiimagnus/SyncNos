@@ -93,7 +93,10 @@ async function userSignature(markdown: string, rawUser: any): Promise<string> {
         String(attachment?.mime_type || ''),
       ])
     : [];
-  const bytes = new TextEncoder().encode(JSON.stringify([markdown, rawContent, parentId, attachments]));
+  // A projection change invalidates older checkpoints so the next full capture can reconcile historical keys.
+  const bytes = new TextEncoder().encode(
+    JSON.stringify(['message-boundary-v2', markdown, rawContent, parentId, attachments]),
+  );
   const hash = await crypto.subtle.digest('SHA-256', bytes);
   return Array.from(new Uint8Array(hash), (byte) => byte.toString(16).padStart(2, '0')).join('');
 }

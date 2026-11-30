@@ -94,6 +94,104 @@ beforeEach(() => {
 });
 
 describe('ChatGPT API snapshot', () => {
+  it('preserves interrupted user messages and unfinished final replies that share an execution turn', () => {
+    const nodes = [
+      message({ id: 'u1', role: 'user', parts: ['First request'] }),
+      message({ id: 'p1', role: 'assistant', channel: 'commentary', parts: ['First progress'], turnId: 'execution' }),
+      message({ id: 'u2', role: 'user', parts: ['Interruption'], turnId: 'execution' }),
+      message({ id: 'p2', role: 'assistant', channel: 'commentary', parts: ['Second progress'], turnId: 'execution' }),
+      message({ id: 'u3', role: 'user', parts: ['Another interruption'], turnId: 'execution' }),
+      {
+        ...message({
+          id: 'a1',
+          role: 'assistant',
+          channel: 'final',
+          parts: ['First answer block'],
+          turnId: 'execution',
+          status: 'finished_successfully',
+        }),
+        end_turn: false,
+      },
+      {
+        ...message({
+          id: 'a2',
+          role: 'assistant',
+          channel: 'final',
+          parts: ['Second answer block'],
+          turnId: 'execution',
+          status: 'in_progress',
+        }),
+        end_turn: false,
+      },
+    ];
+    const expectedKeys = ['u1', 'chatgpt-turn:u1', 'u2', 'chatgpt-turn:u2', 'u3', 'a1', 'a2'];
+    const open = build(pagedFrom(nodes)).snapshot;
+    expect(open.messages.map((item: any) => item.messageKey)).toEqual(expectedKeys);
+    expect(open.messages.map((item: any) => item.contentMarkdown)).toEqual([
+      'First request',
+      composeThinkingMarkdown('First progress', ''),
+      'Interruption',
+      composeThinkingMarkdown('Second progress', ''),
+      'Another interruption',
+      'First answer block',
+      'Second answer block',
+    ]);
+    expect(open.captureMeta).toMatchObject({
+      completeness: 'partial',
+      reasons: ['chatgpt_api_unfinished_turn_partial'],
+    });
+
+    nodes[nodes.length - 1] = { ...nodes.at(-1)!, status: 'finished_successfully', end_turn: true };
+    const finalized = build(pagedFrom(nodes)).snapshot;
+    expect(finalized.messages.map((item: any) => item.messageKey)).toEqual(expectedKeys);
+    expect(finalized.captureMeta.completeness).toBe('complete');
+  });
+
+  it('preserves progress after distinct final nodes within the same execution turn', () => {
+    const result = build(
+      pagedFrom([
+        message({ id: 'u1', role: 'user', parts: ['Question'] }),
+        message({
+          id: 'a1',
+          role: 'assistant',
+          channel: 'final',
+          parts: ['First visible answer'],
+          turnId: 'execution',
+          status: 'finished_successfully',
+        }),
+        {
+          ...message({
+            id: 'p1',
+            role: 'assistant',
+            channel: 'commentary',
+            parts: ['More progress'],
+            turnId: 'execution',
+            status: 'finished_successfully',
+          }),
+          end_turn: false,
+        },
+        {
+          ...message({
+            id: 'hidden-final',
+            role: 'assistant',
+            channel: 'final',
+            hidden: true,
+            parts: ['internal'],
+            turnId: 'execution',
+            status: 'finished_successfully',
+          }),
+          end_turn: true,
+        },
+      ]),
+    ).snapshot;
+    expect(result.messages.map((item: any) => item.messageKey)).toEqual(['u1', 'a1', 'chatgpt-turn:a1']);
+    expect(result.messages.at(-1).contentMarkdown).toBe(composeThinkingMarkdown('More progress', ''));
+    expect(result.captureMeta).toMatchObject({
+      completeness: 'partial',
+      reasons: ['chatgpt_api_unfinished_turn_partial'],
+    });
+  });
+
   it('keeps a completed final answer valid after earlier tool calls with end_turn false', () => {
     const snapshot = build(
       pagedFrom([
@@ -712,7 +810,7 @@ describe('ChatGPT API snapshot', () => {
     expect(result.snapshot.captureMeta.reasons).toEqual(['chatgpt_api_schema_drift_partial']);
   });
 
-  it('keeps an explicitly unfinished final under the turn key until the backend marks it finalized', () => {
+  it('keeps the durable final message identity even while the reply is unfinished', () => {
     const data = pagedFrom([
       message({ id: 'user-1', role: 'user', parts: ['question'], turnId: 'turn-a' }),
       message({
@@ -727,7 +825,7 @@ describe('ChatGPT API snapshot', () => {
 
     const result = build(data);
     expect(result.snapshot.messages.at(-1)).toMatchObject({
-      messageKey: 'chatgpt-turn:turn-a',
+      messageKey: 'assistant-streaming',
       role: 'assistant',
       contentMarkdown: 'partial answer',
     });
@@ -1041,7 +1139,7 @@ describe('ChatGPT API snapshot', () => {
     expect(result.snapshot.messages).toEqual([
       expect.objectContaining({ messageKey: 'user-1', role: 'user', contentMarkdown: 'first' }),
       expect.objectContaining({
-        messageKey: 'chatgpt-turn:turn-aux-only',
+        messageKey: 'chatgpt-turn:user-1',
         role: 'assistant',
         contentMarkdown: composeThinkingMarkdown(
           '**visible progress**\n\nreasoning without a final message\n\ntool progress',
@@ -1161,7 +1259,7 @@ describe('ChatGPT API snapshot', () => {
     expect(result.snapshot.messages).toEqual([
       expect.objectContaining({ messageKey: 'user-1', role: 'user', contentMarkdown: 'q' }),
       expect.objectContaining({
-        messageKey: 'chatgpt-turn:turn-a',
+        messageKey: 'chatgpt-turn:user-1',
         role: 'assistant',
         contentMarkdown: composeThinkingMarkdown('**done**\n\ncompleted execution-only turn\n\ncompleted progress', ''),
       }),
@@ -1227,7 +1325,7 @@ describe('ChatGPT API snapshot', () => {
     expect(auxiliaryResult.snapshot.messages).toEqual([
       expect.objectContaining({ messageKey: 'user-1', role: 'user', contentMarkdown: 'q' }),
       expect.objectContaining({
-        messageKey: 'chatgpt-turn:turn-a',
+        messageKey: 'chatgpt-turn:user-1',
         role: 'assistant',
         contentMarkdown: composeThinkingMarkdown('unfinished', ''),
       }),
@@ -1433,7 +1531,7 @@ describe('ChatGPT API snapshot', () => {
         contentMarkdown: '![generated image](chatgpt-file://file_only_1)',
       }),
       expect.objectContaining({
-        messageKey: 'chatgpt-turn:turn-image',
+        messageKey: 'chatgpt-turn:user-1',
         role: 'assistant',
         contentMarkdown: composeThinkingMarkdown('working\n\n**Plan**\n\nGenerate image.', ''),
       }),
@@ -1469,7 +1567,7 @@ describe('ChatGPT API snapshot', () => {
         contentMarkdown: '![generated image](chatgpt-file://file_only_1)',
       }),
       expect.objectContaining({
-        messageKey: 'chatgpt-turn:turn-image',
+        messageKey: 'chatgpt-turn:user-1',
         role: 'assistant',
         contentMarkdown: composeThinkingMarkdown('working', ''),
       }),
@@ -1515,7 +1613,7 @@ describe('ChatGPT API snapshot', () => {
         contentMarkdown: '![generated image](chatgpt-file://file_only_1)',
       }),
       expect.objectContaining({
-        messageKey: 'chatgpt-turn:turn-other',
+        messageKey: 'chatgpt-turn:user-1',
         role: 'assistant',
         contentMarkdown: composeThinkingMarkdown('belongs elsewhere', ''),
       }),
@@ -1612,7 +1710,7 @@ describe('ChatGPT API snapshot', () => {
         contentMarkdown: '![generated image](chatgpt-file://file_only_1)',
       }),
       expect.objectContaining({
-        messageKey: 'chatgpt-turn:turn-image',
+        messageKey: 'chatgpt-turn:user-1',
         role: 'assistant',
         contentMarkdown: composeThinkingMarkdown(
           'backend recap not rendered as a DOM message for the image-only turn',
@@ -2737,7 +2835,7 @@ describe('ChatGPT paged API transport', () => {
     const result = await captureCurrentChatgptConversationViaApi({ readCurrentUrl: () => base, requestPage });
     expect(result.snapshot.messages[0]).toMatchObject({ messageKey: 'user' });
     expect(result.snapshot.messages[1]).toMatchObject({
-      messageKey: 'chatgpt-turn:turn-a',
+      messageKey: 'chatgpt-turn:user',
       role: 'assistant',
       contentMarkdown: composeThinkingMarkdown('Working', ''),
     });
@@ -2764,6 +2862,31 @@ describe('ChatGPT paged API transport', () => {
       'chatgpt-turn:user-owner',
     ]);
     expect(staged).toEqual([['user-owner', 'chatgpt-turn:user-owner']]);
+  });
+
+  it('waits for the stable message boundary before staging an auxiliary-only window with a turn id', async () => {
+    const progress = message({
+      id: 'progress',
+      role: 'assistant',
+      channel: 'commentary',
+      parts: ['Working'],
+      turnId: 'shared-execution',
+    });
+    const owner = message({ id: 'interrupting-user', role: 'user', parts: ['Continue'], turnId: 'shared-execution' });
+    const { requestPage } = requestPages([responsePage([progress], true, true), responsePage([owner], false)]);
+    const staged: string[][] = [];
+    const result = await captureCurrentChatgptConversationViaApi({
+      readCurrentUrl: () => base,
+      requestPage,
+      onPage: async ({ snapshot }) => {
+        staged.push(snapshot.messages.map((item: any) => item.messageKey));
+      },
+    });
+    expect(result.snapshot.messages.map((item: any) => item.messageKey)).toEqual([
+      'interrupting-user',
+      'chatgpt-turn:interrupting-user',
+    ]);
+    expect(staged).toEqual([['interrupting-user', 'chatgpt-turn:interrupting-user']]);
   });
 
   it('defers persistence until any page actually yields a visible user or assistant', async () => {
