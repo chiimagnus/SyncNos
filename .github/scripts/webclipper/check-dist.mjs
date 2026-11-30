@@ -142,9 +142,8 @@ for (const commandId of expectedCommandIds) {
   if (Object.hasOwn(command, 'global')) fail(`manifest.commands.${commandId} must not declare global`);
 }
 
-const customCommandIds = ['capture-current-page', 'open-syncnos-app'];
 const commandDescriptionKeys = new Map();
-for (const commandId of customCommandIds) {
+for (const commandId of expectedCommandIds) {
   const descriptionKey = extractManifestMsgKey(commands[commandId]?.description);
   if (!descriptionKey) fail(`manifest.commands.${commandId}.description must use __MSG_*__ localization`);
   commandDescriptionKeys.set(commandId, descriptionKey);

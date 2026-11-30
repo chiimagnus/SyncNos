@@ -15,6 +15,10 @@
     "message": "Local-first clipper for AI chats, articles, and video transcripts. Sync to Notion, Obsidian, Feishu, or GitHub.",
     "description": "App description for Safari"
   },
+  "commandOpenSyncnosPopupDescription": {
+    "message": "Open SyncNos Popup",
+    "description": "Description for the browser command that opens the SyncNos popup"
+  },
   "commandCaptureCurrentPageDescription": {
     "message": "Save current page to SyncNos",
     "description": "Description for the browser command that saves the active page"
