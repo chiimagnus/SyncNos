@@ -633,7 +633,7 @@ describe('ChatGPT Advanced end-to-end incremental fetch', () => {
       updatedAt: i + 1,
     }));
     const encoded = new TextEncoder().encode(
-      JSON.stringify(['message-boundary-v2', 'message-9998', ['text', ['message-9998']], 'm9997', []]),
+      JSON.stringify(['message-boundary-v3', 'message-9998', ['text', ['message-9998']], 'm9997', []]),
     );
     const hash = await crypto.subtle.digest('SHA-256', encoded);
     const signature = Array.from(new Uint8Array(hash), (byte) => byte.toString(16).padStart(2, '0')).join('');

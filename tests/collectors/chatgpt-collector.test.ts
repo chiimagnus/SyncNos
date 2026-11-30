@@ -1,6 +1,5 @@
 import { JSDOM } from 'jsdom';
 import { describe, expect, it, vi } from 'vitest';
-import { buildChatgptGeneratedImageMessageKey } from '@services/shared/chatgpt-image-identity';
 import { hasCacheableChatImageReference } from '@services/conversations/data/image-inline';
 import { resolveCaptureIntegrity } from '@services/shared/capture-integrity';
 import { resolveScrollRoot } from '@collectors/virtualized-chat/virtualized-chat-sweep';
@@ -1852,21 +1851,20 @@ A --> B</code></pre>
     expect(markdown).toContain('A --> B');
   });
 
-  it('uses protected generated-image identity instead of transient message ids', async () => {
+  it('uses the independent selection message id for generated images', async () => {
     const fileId = 'file_shared_generated_1';
     const imageUrl = `https://chatgpt.com/backend-api/estuary/content?id=${fileId}&ts=1&sig=temporary`;
-    const expectedKey = buildChatgptGeneratedImageMessageKey([fileId]);
     const dom = currentDom({
-      assistantId: 'transient-assistant-id',
+      assistantId: 'generated-result-id',
       assistantContent: `
-        <div data-chatgpt-selection-message-id="transient-assistant-id">
+        <div data-chatgpt-selection-message-id="generated-result-id">
           <div data-markdown-text-style="assistant-message"><img src="${imageUrl}" alt="generated cube" /></div>
         </div>
       `,
     });
     const snapshot = (await capturePrepared(currentDef(dom))) as any;
-    expect(snapshot.messages[1].messageKey).toBe(expectedKey);
-    expect(expectedKey).not.toContain(fileId);
+    expect(snapshot.messages[1].messageKey).toBe('generated-result-id');
+    expect(snapshot.messages[1].contentMarkdown).toContain(fileId);
   });
 
   it('keeps Deep Research as a stable placeholder for later hydration', async () => {
@@ -2154,6 +2152,29 @@ A --> B</code></pre>
     expect(snapshot?.domHistoryVerified).toBe(false);
     expect(snapshot?.captureMeta.completeness).toBe('partial');
     expect(def.collector.__test.manualAdapter.readBoundaryState('top')).toBe('unverified');
+  });
+
+  it('preserves independent assistant selections that refer to the same generated image', async () => {
+    const url = 'https://chatgpt.com/backend-api/estuary/content?id=file_reused&sig=temporary';
+    const response = (
+      id: string,
+      body: string,
+    ) => `<div data-response-body><div data-chatgpt-selection-message-id="${id}">
+      <div data-markdown-text-style="assistant-message" data-markdown-text-tone="primary"><p>${body}</p><img src="${url}"></div>
+    </div></div>`;
+    const dom = setupChatgptDom(
+      `<div data-turn-key="u"><div data-content-search-turn-key="fallback-turn-0">
+      <div data-chatgpt-search-unit-key="u:0:user" data-chatgpt-search-message-ids="u"><div data-user-message-bubble><div class="whitespace-pre-wrap">Compare</div></div></div>
+      ${response('a1', 'First')}${response('a2', 'Second')}
+    </div></div>`,
+      'https://chatgpt.com/c/image-reuse',
+    );
+    dom.window.scrollTo = vi.fn();
+    const snapshot = await capturePrepared(currentDef(dom));
+    expect(snapshot?.messages.map((m: any) => m.messageKey)).toEqual(['u', 'a1', 'a2']);
+    expect(snapshot?.messages[1].contentMarkdown).toContain('First');
+    expect(snapshot?.messages[2].contentMarkdown).toContain('Second');
+    expect(snapshot?.messages.slice(1).every((m: any) => m.contentMarkdown.includes('file_reused'))).toBe(true);
   });
 
   it('captures a DIL-only assistant turn without an assistant unit or selection marker', async () => {

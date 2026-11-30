@@ -8,10 +8,6 @@ import {
   renderedElementText,
 } from '@collectors/collector-utils.ts';
 import chatgptMarkdown, { isChatgptNonContentImageUrl } from '@collectors/chatgpt/chatgpt-markdown.ts';
-import {
-  buildChatgptGeneratedImageMessageKey,
-  chatgptFileIdFromEstuaryUrl,
-} from '@services/shared/chatgpt-image-identity';
 import { isCanonicalChatgptHostname, parseChatgptDurableConversationRoute } from '@services/shared/chatgpt-route';
 import { composeThinkingMarkdown } from '@services/shared/thinking-block';
 import {
@@ -126,11 +122,7 @@ export function createChatgptCollectorDef(env: CollectorEnv): CollectorDefinitio
     return unique.length === 1 ? unique[0] : '';
   }
 
-  function stableManualMessageKey(element: any, role: string, imageUrls: string[] = []): string {
-    if (role === 'assistant') {
-      const imageKey = buildChatgptGeneratedImageMessageKey(imageUrls.map(chatgptFileIdFromEstuaryUrl));
-      if (imageKey) return imageKey;
-    }
+  function stableManualMessageKey(element: any, role: string): string {
     const directId = directMessageId(element);
     if (directId) return directId;
     if (role === 'assistant' && element?.matches?.('[data-turn-key]')) {
@@ -166,7 +158,7 @@ export function createChatgptCollectorDef(env: CollectorEnv): CollectorDefinitio
     }
     for (const wrapper of getTurnWrappers(root)) {
       const role = roleFromWrapper(wrapper);
-      push(stableManualMessageKey(wrapper, role, extractChatgptImageUrlsForRole(wrapper, role)));
+      push(stableManualMessageKey(wrapper, role));
     }
     const topAnchor = anchors[0] || '';
     return { route, durableId, anchors, topAnchor };
@@ -643,7 +635,7 @@ export function createChatgptCollectorDef(env: CollectorEnv): CollectorDefinitio
       const withinTurn = perTurn.get(turnKey) || 0;
       perTurn.set(turnKey, withinTurn + 1);
       const imageUrls = extractChatgptImageUrlsForRole(wrapper, role);
-      const key = stableManualMessageKey(wrapper, role, imageUrls);
+      const key = stableManualMessageKey(wrapper, role);
       if (!key) {
         unresolvedIdentity = true;
         continue;

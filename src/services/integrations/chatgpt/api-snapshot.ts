@@ -1,18 +1,13 @@
 import { structuredRichUiMarkdown } from '@services/integrations/chatgpt/rich-ui-data';
 import { composeThinkingMarkdown } from '@services/shared/thinking-block';
 import { normalizeDilMarkdown } from '@services/shared/dil-markdown';
-import {
-  buildChatgptFileCacheKey,
-  buildChatgptGeneratedImageMessageKey,
-  chatgptFileIdFromAssetPointer,
-} from '@services/shared/chatgpt-image-identity';
+import { buildChatgptFileCacheKey, chatgptFileIdFromAssetPointer } from '@services/shared/chatgpt-image-identity';
 
 export type ChatgptApiSnapshotResult = { snapshot: any };
 
-type PendingImage = {
+type MessageImage = {
   fileId: string;
   alt: string;
-  turnId: string;
 };
 
 type PendingAuxiliary = {
@@ -478,7 +473,7 @@ function renderNonImageAttachments(message: any, onSchemaDrift: SchemaDriftRepor
 
 function hasUnsupportedAttachmentMetadata(
   message: any,
-  images: PendingImage[],
+  images: MessageImage[],
   onSchemaDrift: SchemaDriftReporter,
 ): boolean {
   const attachments = currentAttachments(message, onSchemaDrift);
@@ -494,10 +489,9 @@ function hasUnsupportedAttachmentMetadata(
   });
 }
 
-function collectMessageImages(message: any, onSchemaDrift: SchemaDriftReporter): PendingImage[] {
-  const turnId = messageTurnId(message);
+function collectMessageImages(message: any, onSchemaDrift: SchemaDriftReporter): MessageImage[] {
   const parts = currentParts(message, onSchemaDrift);
-  const assets: PendingImage[] = [];
+  const assets: MessageImage[] = [];
   for (const part of parts) {
     if (!isImagePart(part)) continue;
     const fileId = chatgptFileIdFromAssetPointer(part.asset_pointer);
@@ -509,7 +503,6 @@ function collectMessageImages(message: any, onSchemaDrift: SchemaDriftReporter):
     assets.push({
       fileId,
       alt: imageAlt(message, attachment),
-      turnId,
     });
   }
   return assets;
@@ -576,7 +569,7 @@ function safeImageAlt(value: unknown): string {
     .slice(0, 200);
 }
 
-function renderImageBlocks(images: readonly PendingImage[]): string {
+function renderImageBlocks(images: readonly MessageImage[]): string {
   const seen = new Set<string>();
   const blocks: string[] = [];
   for (const image of images) {
@@ -605,39 +598,19 @@ export function buildChatgptApiSnapshot(input: {
   const seenMessageKeys = new Set<string>();
   const partialReasons = new Set<string>();
   let pendingAuxiliary: PendingAuxiliary[] = [];
-  let pendingImages: PendingImage[] = [];
   let precedingMessageId = '';
 
   const markSchemaDrift = () => partialReasons.add(SCHEMA_DRIFT_REASON);
   const markUnownedAuxiliary = () => partialReasons.add(UNOWNED_AUXILIARY_REASON);
   if (hasUnfinishedChatgptApiExecution(branch)) partialReasons.add(UNFINISHED_TURN_REASON);
 
-  const flushPendingImages = () => {
-    if (!pendingImages.length) return;
-    const key = buildChatgptGeneratedImageMessageKey(pendingImages.map((image) => image.fileId));
-    if (!key) {
-      markSchemaDrift();
-      pendingImages = [];
-      return;
-    }
-    if (seenMessageKeys.has(key)) {
-      markSchemaDrift();
-      pendingImages = [];
-      return;
-    }
+  const appendVisibleMessage = (key: string, role: 'user' | 'assistant', contentMarkdown: string) => {
+    if (seenMessageKeys.has(key)) throw apiSnapshotError('chatgpt_api_duplicate_projected_message_key');
     seenMessageKeys.add(key);
-    messages.push({
-      messageKey: key,
-      role: 'assistant',
-      contentMarkdown: renderImageBlocks(pendingImages),
-      sequence: messages.length,
-      updatedAt: capturedAt,
-    });
-    pendingImages = [];
+    messages.push({ messageKey: key, role, contentMarkdown, sequence: messages.length, updatedAt: capturedAt });
   };
 
   const flushPendingWithoutOwner = () => {
-    flushPendingImages();
     if (pendingAuxiliary.length) {
       markUnownedAuxiliary();
       pendingAuxiliary = [];
@@ -645,7 +618,6 @@ export function buildChatgptApiSnapshot(input: {
   };
 
   const flushPendingAtMessageBoundary = () => {
-    flushPendingImages();
     if (!pendingAuxiliary.length) return;
     const markdown = appendBlocks(pendingAuxiliary.map((item) => item.markdown));
     pendingAuxiliary = [];
@@ -656,22 +628,15 @@ export function buildChatgptApiSnapshot(input: {
       return;
     }
 
-    const key = `${CHATGPT_API_AUXILIARY_KEY_PREFIX}${precedingMessageId}`;
-    if (seenMessageKeys.has(key)) throw apiSnapshotError('chatgpt_api_duplicate_projected_message_key');
-    seenMessageKeys.add(key);
-    messages.push({
-      messageKey: key,
-      role: 'assistant',
-      contentMarkdown: composeThinkingMarkdown(markdown, ''),
-      sequence: messages.length,
-      updatedAt: capturedAt,
-    });
+    appendVisibleMessage(
+      `${CHATGPT_API_AUXILIARY_KEY_PREFIX}${precedingMessageId}`,
+      'assistant',
+      composeThinkingMarkdown(markdown, ''),
+    );
   };
 
   const pendingMatchesTurn = (turnId: string): boolean => {
-    const known = [...pendingAuxiliary.map((item) => item.turnId), ...pendingImages.map((item) => item.turnId)].filter(
-      Boolean,
-    );
+    const known = pendingAuxiliary.map((item) => item.turnId).filter(Boolean);
     if (!known.length) return true;
     if (!turnId) return false;
     return !known.some((value) => value !== turnId);
@@ -712,15 +677,7 @@ export function buildChatgptApiSnapshot(input: {
       ]);
       const hasOpaquePayload = parts.length > 0 || attachments.length > 0;
       if (!markdown && !hasOpaquePayload) continue;
-      if (seenMessageKeys.has(id)) throw apiSnapshotError('duplicate_message_key');
-      seenMessageKeys.add(id);
-      messages.push({
-        messageKey: id,
-        role: 'user',
-        contentMarkdown: markdown,
-        sequence: messages.length,
-        updatedAt: capturedAt,
-      });
+      appendVisibleMessage(id, 'user', markdown);
       continue;
     }
 
@@ -732,47 +689,22 @@ export function buildChatgptApiSnapshot(input: {
       const isStableOwner = message.channel === 'final';
       if (isStableOwner) {
         startTurn(turnId);
-        if (type !== 'text') markSchemaDrift();
-        const finalImages = collectMessageImages(message, markSchemaDrift);
-        if (hasUnsupportedAttachmentMetadata(message, finalImages, markSchemaDrift)) markSchemaDrift();
-        pendingImages.push(...finalImages);
+        if (type !== 'text' && type !== 'multimodal_text') markSchemaDrift();
+        const images = collectMessageImages(message, markSchemaDrift);
+        if (hasUnsupportedAttachmentMetadata(message, images, markSchemaDrift)) markSchemaDrift();
 
         const markdown = composeThinkingMarkdown(
           appendBlocks(pendingAuxiliary.map((item) => item.markdown)),
           appendBlocks([
             renderTextParts(message, markSchemaDrift, true),
-            renderImageBlocks(pendingImages),
+            renderImageBlocks(images),
             renderNonImageAttachments(message, markSchemaDrift),
           ]),
         );
-        let imageOwnerKey = buildChatgptGeneratedImageMessageKey(pendingImages.map((image) => image.fileId));
-        if (pendingImages.length && !imageOwnerKey) {
-          markSchemaDrift();
-          pendingImages = [];
-          imageOwnerKey = '';
-        }
-        const ownerKey = imageOwnerKey || id;
-        if (!ownerKey) {
-          markSchemaDrift();
-          flushPendingWithoutOwner();
-          continue;
-        }
-        if (!markdown && !pendingImages.length) {
-          pendingAuxiliary = [];
-          continue;
-        }
-        if (seenMessageKeys.has(ownerKey)) throw apiSnapshotError('duplicate_message_key');
-        seenMessageKeys.add(ownerKey);
-        messages.push({
-          messageKey: ownerKey,
-          role: 'assistant',
-          contentMarkdown: markdown,
-          sequence: messages.length,
-          updatedAt: capturedAt,
-        });
-        precedingMessageId = id;
         pendingAuxiliary = [];
-        pendingImages = [];
+        if (!markdown) continue;
+        appendVisibleMessage(id, 'assistant', markdown);
+        precedingMessageId = id;
         continue;
       }
 
@@ -793,15 +725,7 @@ export function buildChatgptApiSnapshot(input: {
       flushPendingWithoutOwner();
       const markdown = renderTextParts(message, markSchemaDrift);
       if (!id || !markdown) continue;
-      if (seenMessageKeys.has(id)) throw apiSnapshotError('duplicate_message_key');
-      seenMessageKeys.add(id);
-      messages.push({
-        messageKey: id,
-        role: 'assistant',
-        contentMarkdown: markdown,
-        sequence: messages.length,
-        updatedAt: capturedAt,
-      });
+      appendVisibleMessage(id, 'assistant', markdown);
       precedingMessageId = id;
       continue;
     }
@@ -822,7 +746,12 @@ export function buildChatgptApiSnapshot(input: {
         )
       )
         markSchemaDrift();
-      pendingImages.push(...images);
+      const markdown = renderImageBlocks(images);
+      if (!markdown) continue;
+      // The generated result is itself a durable visible message, independent of later text replies.
+      flushPendingAtMessageBoundary();
+      appendVisibleMessage(id, 'assistant', markdown);
+      precedingMessageId = id;
       continue;
     }
 

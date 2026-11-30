@@ -3,7 +3,6 @@ import MarkdownIt from 'markdown-it';
 
 import { captureCurrentChatgptConversationViaApi } from '@services/integrations/chatgpt/api-capture';
 import { buildChatgptApiSnapshot } from '@services/integrations/chatgpt/api-snapshot';
-import { buildChatgptGeneratedImageMessageKey } from '@services/shared/chatgpt-image-identity';
 import { composeThinkingMarkdown, splitThinkingMarkdown } from '@services/shared/thinking-block';
 import {
   CHATGPT_API_CAPTURE_ENABLED_STORAGE_KEY,
@@ -954,9 +953,8 @@ describe('ChatGPT API snapshot', () => {
       }),
     ]);
     const finalImageResult = build(finalImage);
-    const finalImageKey = buildChatgptGeneratedImageMessageKey(['file_image_1']);
     expect(finalImageResult.snapshot.messages.at(-1)).toMatchObject({
-      messageKey: finalImageKey,
+      messageKey: 'assistant-1',
       role: 'assistant',
       contentMarkdown: 'answer\n\n![](chatgpt-file://file_image_1)',
     });
@@ -1391,14 +1389,14 @@ describe('ChatGPT API snapshot', () => {
     ]);
 
     const result = build(data);
-    const imageKey = buildChatgptGeneratedImageMessageKey(['file_generated_1']);
-    expect(result.snapshot.messages.at(-1)).toMatchObject({
-      messageKey: imageKey,
+    expect(result.snapshot.messages.map((m: any) => m.messageKey)).toEqual(['user-1', 'image-tool', 'assistant-final']);
+    expect(result.snapshot.messages[1]).toMatchObject({
       role: 'assistant',
-      contentMarkdown: composeThinkingMarkdown(
-        'Generated the image.',
-        'Done.\n\n![generated image](chatgpt-file://file_generated_1)',
-      ),
+      contentMarkdown: '![generated image](chatgpt-file://file_generated_1)',
+    });
+    expect(result.snapshot.messages[2]).toMatchObject({
+      role: 'assistant',
+      contentMarkdown: composeThinkingMarkdown('Generated the image.', 'Done.'),
     });
 
     const missingImage = pagedFrom([
@@ -1464,9 +1462,8 @@ describe('ChatGPT API snapshot', () => {
 
     const result = build(data);
     expect(result.snapshot.messages[0].contentMarkdown).toBe('see image\n\n![upload.png](chatgpt-file://file_user_1)');
-    expect(result.snapshot.messages.at(-1)?.contentMarkdown).toBe(
-      'Done.\n\n![generated cube](chatgpt-file://file_generated_1)',
-    );
+    expect(result.snapshot.messages[1]?.contentMarkdown).toBe('![generated cube](chatgpt-file://file_generated_1)');
+    expect(result.snapshot.messages.at(-1)?.contentMarkdown).toBe('Done.');
     expect(JSON.stringify(result.snapshot)).not.toContain('sediment://');
   });
 
@@ -1490,6 +1487,30 @@ describe('ChatGPT API snapshot', () => {
     const result = build(data);
     expect(result.snapshot.messages[0].contentMarkdown).toContain('chatgpt-file://file_shared_1');
     expect(result.snapshot.messages.at(-1)?.contentMarkdown).toContain('chatgpt-file://file_shared_1');
+  });
+
+  it('keeps distinct assistant messages even when they reuse one image in the same execution', () => {
+    const image = { content_type: 'image_asset_pointer', asset_pointer: 'sediment://file_reused' };
+    const user = message({ id: 'u', role: 'user', parts: ['Compare'] });
+    const first = message({
+      id: 'a1',
+      role: 'assistant',
+      channel: 'final',
+      parts: ['First', image],
+      turnId: 'execution',
+    });
+    const second = message({
+      id: 'a2',
+      role: 'assistant',
+      channel: 'final',
+      parts: ['Second', image],
+      turnId: 'execution',
+    });
+    const result = build(pagedFrom([user, first, second])).snapshot;
+    expect(result.messages.map((m: any) => m.messageKey)).toEqual(['u', 'a1', 'a2']);
+    expect(result.messages[1].contentMarkdown).toBe('First\n\n![](chatgpt-file://file_reused)');
+    expect(result.messages[2].contentMarkdown).toBe('Second\n\n![](chatgpt-file://file_reused)');
+    expect(result.captureMeta.completeness).toBe('complete');
   });
 
   it('keeps image-only turns and their stable auxiliary-only assistant output', () => {
@@ -1522,18 +1543,17 @@ describe('ChatGPT API snapshot', () => {
     ]);
 
     const result = build(data);
-    const imageKey = buildChatgptGeneratedImageMessageKey(['file_only_1']);
     expect(result.snapshot.messages).toEqual([
       expect.objectContaining({ messageKey: 'user-1', role: 'user', contentMarkdown: 'draw it' }),
-      expect.objectContaining({
-        messageKey: imageKey,
-        role: 'assistant',
-        contentMarkdown: '![generated image](chatgpt-file://file_only_1)',
-      }),
       expect.objectContaining({
         messageKey: 'chatgpt-turn:user-1',
         role: 'assistant',
         contentMarkdown: composeThinkingMarkdown('working\n\n**Plan**\n\nGenerate image.', ''),
+      }),
+      expect.objectContaining({
+        messageKey: 'image-tool',
+        role: 'assistant',
+        contentMarkdown: '![generated image](chatgpt-file://file_only_1)',
       }),
       expect.objectContaining({ messageKey: 'user-2', role: 'user', contentMarkdown: 'continue' }),
       expect.objectContaining({ messageKey: 'assistant-2', role: 'assistant', contentMarkdown: 'done' }),
@@ -1562,14 +1582,14 @@ describe('ChatGPT API snapshot', () => {
     expect(unfinishedResult.snapshot.messages).toEqual([
       expect.objectContaining({ messageKey: 'user-1', role: 'user', contentMarkdown: 'draw it' }),
       expect.objectContaining({
-        messageKey: imageKey,
-        role: 'assistant',
-        contentMarkdown: '![generated image](chatgpt-file://file_only_1)',
-      }),
-      expect.objectContaining({
         messageKey: 'chatgpt-turn:user-1',
         role: 'assistant',
         contentMarkdown: composeThinkingMarkdown('working', ''),
+      }),
+      expect.objectContaining({
+        messageKey: 'image-tool',
+        role: 'assistant',
+        contentMarkdown: '![generated image](chatgpt-file://file_only_1)',
       }),
     ]);
     expect(unfinishedResult.snapshot.captureMeta).toEqual({ completeness: 'complete', identityVerified: true });
@@ -1604,16 +1624,15 @@ describe('ChatGPT API snapshot', () => {
       }),
     ]);
     const result = build(data);
-    const imageKey = buildChatgptGeneratedImageMessageKey(['file_only_1']);
     expect(result.snapshot.messages).toEqual([
       expect.objectContaining({ messageKey: 'user-1', role: 'user', contentMarkdown: 'draw it' }),
       expect.objectContaining({
-        messageKey: imageKey,
+        messageKey: 'image-tool',
         role: 'assistant',
         contentMarkdown: '![generated image](chatgpt-file://file_only_1)',
       }),
       expect.objectContaining({
-        messageKey: 'chatgpt-turn:user-1',
+        messageKey: 'chatgpt-turn:image-tool',
         role: 'assistant',
         contentMarkdown: composeThinkingMarkdown('belongs elsewhere', ''),
       }),
@@ -1621,7 +1640,7 @@ describe('ChatGPT API snapshot', () => {
     expect(result.snapshot.captureMeta).toEqual({ completeness: 'complete', identityVerified: true });
   });
 
-  it('dedupes repeated image-only keys as partial instead of throwing or duplicating content', () => {
+  it('keeps separate generated results that reuse the same image file', () => {
     const data = pagedFrom([
       message({ id: 'user-1', role: 'user', parts: ['first'] }),
       message({
@@ -1644,16 +1663,20 @@ describe('ChatGPT API snapshot', () => {
     ]);
 
     const result = build(data);
-    const imageKey = buildChatgptGeneratedImageMessageKey(['file_same_1']);
     expect(result.snapshot.messages).toEqual([
       expect.objectContaining({ messageKey: 'user-1', contentMarkdown: 'first' }),
-      expect.objectContaining({ messageKey: imageKey, role: 'assistant' }),
+      expect.objectContaining({ messageKey: 'image-tool-1', role: 'assistant' }),
       expect.objectContaining({ messageKey: 'user-2', contentMarkdown: 'second' }),
+      expect.objectContaining({
+        messageKey: 'image-tool-2',
+        role: 'assistant',
+        contentMarkdown: '![generated image](chatgpt-file://file_same_1)',
+      }),
     ]);
-    expect(result.snapshot.captureMeta.reasons).toEqual(['chatgpt_api_schema_drift_partial']);
+    expect(result.snapshot.captureMeta).toEqual({ completeness: 'complete', identityVerified: true });
   });
 
-  it('uses the current DOM-compatible image-only key and records unsupported pointers for protective materialization', () => {
+  it('uses the generated result message id and records unsupported pointers for protective materialization', () => {
     const data = pagedFrom([
       message({ id: 'user-1', role: 'user', parts: ['draw it'] }),
       message({
@@ -1701,16 +1724,15 @@ describe('ChatGPT API snapshot', () => {
     ]);
 
     const result = build(data);
-    const imageKey = buildChatgptGeneratedImageMessageKey(['file_only_1']);
     expect(result.snapshot.messages).toEqual([
       expect.objectContaining({ messageKey: 'user-1', role: 'user', contentMarkdown: 'draw it' }),
       expect.objectContaining({
-        messageKey: imageKey,
+        messageKey: 'image-tool-only',
         role: 'assistant',
         contentMarkdown: '![generated image](chatgpt-file://file_only_1)',
       }),
       expect.objectContaining({
-        messageKey: 'chatgpt-turn:user-1',
+        messageKey: 'chatgpt-turn:image-tool-only',
         role: 'assistant',
         contentMarkdown: composeThinkingMarkdown(
           'backend recap not rendered as a DOM message for the image-only turn',
@@ -1751,8 +1773,7 @@ describe('ChatGPT API snapshot', () => {
         turnId: 'turn-image',
       }),
     ]);
-    const imageKey = buildChatgptGeneratedImageMessageKey(['file_image_1']);
-    expect(build(data).snapshot.messages.at(-1)).toMatchObject({ messageKey: imageKey, role: 'assistant' });
+    expect(build(data).snapshot.messages.at(-1)).toMatchObject({ messageKey: 'image-tool', role: 'assistant' });
   });
 
   it('accepts a visible generated-image tool result without requiring its opaque call node', () => {
@@ -1767,8 +1788,7 @@ describe('ChatGPT API snapshot', () => {
         turnId: 'turn-image',
       }),
     ]);
-    const imageKey = buildChatgptGeneratedImageMessageKey(['file_image_1']);
-    expect(build(data).snapshot.messages.at(-1)).toMatchObject({ messageKey: imageKey, role: 'assistant' });
+    expect(build(data).snapshot.messages.at(-1)).toMatchObject({ messageKey: 'image-tool', role: 'assistant' });
   });
 
   it('keeps recognized images when surrounding tool schema contains unfamiliar content', () => {
@@ -1796,8 +1816,7 @@ describe('ChatGPT API snapshot', () => {
       }),
     ]);
     const result = build(data);
-    const imageKey = buildChatgptGeneratedImageMessageKey(['file_image_1']);
-    expect(result.snapshot.messages.at(-1)).toMatchObject({ messageKey: imageKey, role: 'assistant' });
+    expect(result.snapshot.messages.at(-1)).toMatchObject({ messageKey: 'mixed-image-tool', role: 'assistant' });
     expect(result.snapshot.captureMeta.reasons).toEqual(['chatgpt_api_schema_drift_partial']);
 
     const attachmentData = pagedFrom([
@@ -1822,7 +1841,7 @@ describe('ChatGPT API snapshot', () => {
       }),
     ]);
     const attachmentResult = build(attachmentData);
-    expect(attachmentResult.snapshot.messages.at(-1)).toMatchObject({ messageKey: imageKey, role: 'assistant' });
+    expect(attachmentResult.snapshot.messages.at(-1)).toMatchObject({ messageKey: 'image-tool', role: 'assistant' });
     expect(attachmentResult.snapshot.captureMeta.reasons).toEqual(['chatgpt_api_schema_drift_partial']);
   });
 
@@ -1864,7 +1883,7 @@ describe('ChatGPT API snapshot', () => {
     ]);
     const toolResult = build(toolTextImage);
     expect(toolResult.snapshot.messages.at(-1)).toMatchObject({
-      messageKey: buildChatgptGeneratedImageMessageKey(['file_image_1']),
+      messageKey: 'image-tool',
       role: 'assistant',
     });
     expect(toolResult.snapshot.captureMeta.reasons).toEqual(['chatgpt_api_schema_drift_partial']);

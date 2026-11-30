@@ -110,7 +110,7 @@ async function userSignature(markdown: string, rawUser: any): Promise<string> {
   const attachments = attachmentIdentity(rawUser?.metadata?.attachments);
   // A projection change invalidates older checkpoints so the next full capture can reconcile historical keys.
   const bytes = new TextEncoder().encode(
-    JSON.stringify(['message-boundary-v2', markdown, rawContent, parentId, attachments]),
+    JSON.stringify(['message-boundary-v3', markdown, rawContent, parentId, attachments]),
   );
   const hash = await crypto.subtle.digest('SHA-256', bytes);
   return Array.from(new Uint8Array(hash), (byte) => byte.toString(16).padStart(2, '0')).join('');
@@ -325,17 +325,6 @@ export async function captureCurrentChatgptConversationViaApi(input?: {
         }
       }
     }
-    if (
-      !retained.some(
-        (message) =>
-          message?.metadata?.is_visually_hidden_from_conversation !== true &&
-          (message?.author?.role === 'user' || (message?.author?.role === 'assistant' && message?.recipient === 'all')),
-      )
-    ) {
-      if (completed) throw apiCaptureError('chatgpt_api_no_visible_messages');
-      cursor = firstId;
-      continue;
-    }
     let result: ChatgptApiSnapshotResult;
     try {
       result = buildChatgptApiSnapshot({
@@ -351,7 +340,8 @@ export async function captureCurrentChatgptConversationViaApi(input?: {
       });
     } catch (error) {
       // Commentary without a stable owner may only become saveable after older pages arrive.
-      if (!completed && (error as any)?.code === 'no_visible_messages') {
+      if ((error as any)?.code === 'no_visible_messages') {
+        if (completed) throw apiCaptureError('chatgpt_api_no_visible_messages');
         cursor = firstId;
         continue;
       }
