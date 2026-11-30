@@ -3,6 +3,7 @@ import type { CollectorEnv } from '@collectors/collector-env.ts';
 import {
   appendImageMarkdown,
   extractImageUrlsFromElement,
+  readDomBlobImage,
   firstUserMessageTitle,
   renderedElementText,
 } from '@collectors/collector-utils.ts';
@@ -292,13 +293,12 @@ export function createChatgptCollectorDef(env: CollectorEnv): CollectorDefinitio
     return element?.querySelector?.("[data-markdown-text-style='assistant-message']") || element;
   }
 
-  function extractChatgptImageUrls(element: ParentNode | null): string[] {
-    return extractImageUrlsFromElement(element).filter((url) => !isChatgptNonContentImageUrl(url));
-  }
-
   function extractChatgptImageUrlsForRole(element: any, role: 'user' | 'assistant'): string[] {
-    if (role !== 'assistant' || !element?.matches?.(CHATGPT_TURN_SELECTOR)) return extractChatgptImageUrls(element);
-    return extractChatgptImageUrls(assistantContentNode(element));
+    const content = role === 'assistant' ? assistantContentNode(element) : element;
+    return extractImageUrlsFromElement(content, {
+      allowLocalImages: true,
+      filter: (image) => !isExplicitlyHiddenWithin(image, content) && !image.closest('[data-markdown-copy="exclude"]'),
+    }).filter((url) => !isChatgptNonContentImageUrl(url));
   }
 
   function hasActiveAssistantStatus(element: any): boolean {
@@ -698,7 +698,10 @@ export function createChatgptCollectorDef(env: CollectorEnv): CollectorDefinitio
     return {
       messageKey: input.key,
       role: input.role,
-      contentMarkdown: appendImageMarkdown(baseMarkdown, input.imageUrls),
+      contentMarkdown: appendImageMarkdown(baseMarkdown, input.imageUrls, { allowDataImageUrls: true }),
+      ...(input.imageUrls.some((url) => /^data:image\//i.test(url))
+        ? { captureMergePolicy: 'preserve-existing-content-with-images' }
+        : null),
       sequence,
       updatedAt: Date.now(),
     };
@@ -787,6 +790,7 @@ export function createChatgptCollectorDef(env: CollectorEnv): CollectorDefinitio
     if (unresolvedIdentity) addPreparedReason(accumulator, 'unstable_identity');
     const existingByKey = new Map(accumulator.records.map((record) => [record.key, record]));
     const records: PreparedMessageRecord<any>[] = [];
+    const localImages = new Map<string, string>();
     for (let i = 0; i < descriptors.length; i += 1) {
       const descriptor = descriptors[i];
       if (detachedSnapshot && !descriptor.rendered) continue;
@@ -805,13 +809,43 @@ export function createChatgptCollectorDef(env: CollectorEnv): CollectorDefinitio
       ) {
         input.outerHtml = (await chatgptMarkdown.snapshotRichGraphics(input.liveRoot, env.window)) || input.outerHtml;
       }
-      const message = extractManualMessage(input, i);
+      const resolvedUrls: string[] = [];
+      let imageIncomplete = false;
+      for (const url of input.imageUrls) {
+        if (!/^blob:/i.test(url)) {
+          resolvedUrls.push(url);
+          continue;
+        }
+        const cached = localImages.get(url);
+        if (cached) {
+          resolvedUrls.push(cached);
+          continue;
+        }
+        const result = await readDomBlobImage(env.window, url);
+        if (result.ok) {
+          localImages.set(url, result.dataUrl);
+          resolvedUrls.push(result.dataUrl);
+        } else {
+          imageIncomplete = true;
+        }
+      }
+      if (imageIncomplete) {
+        accumulator.completeness = 'partial';
+        addPreparedReason(accumulator, 'inline_images_incomplete');
+        // Keep the existing record as an ordering anchor when a local image cannot be read.
+        if (existing) {
+          records.push(existing);
+          continue;
+        }
+      }
+      const message = extractManualMessage({ ...input, imageUrls: resolvedUrls }, i);
       if (!message) continue;
       records.push({
         key: descriptor.key,
         turnKey: descriptor.turnKey,
         withinTurn: descriptor.withinTurn,
-        fingerprint: input.fingerprint,
+        // A failed read must not prevent another attempt at the same DOM fingerprint.
+        fingerprint: imageIncomplete ? `${input.fingerprint}:inline_images_incomplete` : input.fingerprint,
         payload: message,
       });
     }

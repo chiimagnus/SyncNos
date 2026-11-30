@@ -7,6 +7,9 @@ export type ChatgptApiCheckpoint = {
   includeThinking: boolean;
 };
 
+// Older boolean certifications predate local attachment extraction.
+export const CHATGPT_DOM_HISTORY_VERSION = 2;
+
 export type Conversation = {
   id: number;
   sourceType?: string;
@@ -14,7 +17,7 @@ export type Conversation = {
   conversationKey: string;
   canonicalChatIdentity?: string;
   chatgptApiCheckpoint?: ChatgptApiCheckpoint;
-  chatgptDomHistoryVerified?: true;
+  chatgptDomHistoryVerified?: typeof CHATGPT_DOM_HISTORY_VERSION;
   listSourceKey?: string;
   listSiteKey?: string;
   title?: string;

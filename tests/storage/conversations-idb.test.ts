@@ -1,3 +1,4 @@
+import { CHATGPT_DOM_HISTORY_VERSION } from '@services/conversations/domain/models';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { IDBDatabase, IDBIndex, IDBKeyRange, IDBObjectStore, indexedDB } from 'fake-indexeddb';
@@ -1605,7 +1606,7 @@ describe('conversations storage-idb', () => {
         domHistoryVerified: true,
       },
     );
-    expect((await getConversationById(id))?.chatgptDomHistoryVerified).toBe(true);
+    expect((await getConversationById(id))?.chatgptDomHistoryVerified).toBe(CHATGPT_DOM_HISTORY_VERSION);
     expect((await getMessagesByConversationId(id)).length).toBe(10_001);
   }, 30_000);
 
@@ -4764,7 +4765,7 @@ describe('ChatGPT DOM history completeness in IndexedDB', () => {
       domHistoryVerified: true,
     });
     const persisted = await getConversationTailWindowBySourceAndKey('chatgpt', 'dom-verified-status', 16);
-    expect(persisted.conversation?.chatgptDomHistoryVerified).toBe(true);
+    expect(persisted.conversation?.chatgptDomHistoryVerified).toBe(CHATGPT_DOM_HISTORY_VERSION);
     expect(persisted.messages).toHaveLength(2);
     const revision = await readDataRevision('conversations');
     await syncConversationMessages(id, [first, last], {
@@ -4779,7 +4780,7 @@ describe('ChatGPT DOM history completeness in IndexedDB', () => {
       [{ messageKey: 'user-2', role: 'user', contentMarkdown: 'new', sequence: 2, updatedAt: 3 }],
       { mode: 'append', diff: { added: ['user-2'], updated: [], removed: [] } },
     );
-    expect((await getConversationById(id))?.chatgptDomHistoryVerified).toBe(true);
+    expect((await getConversationById(id))?.chatgptDomHistoryVerified).toBe(CHATGPT_DOM_HISTORY_VERSION);
 
     await syncConversationMessages(id, [last], { mode: 'snapshot' });
     expect((await getConversationById(id))?.chatgptDomHistoryVerified).toBeUndefined();
@@ -4798,7 +4799,7 @@ describe('ChatGPT DOM history completeness in IndexedDB', () => {
       diff: { added: [first.messageKey, last.messageKey], updated: [], removed: [] },
       domHistoryVerified: true,
     });
-    expect((await getConversationById(id))?.chatgptDomHistoryVerified).toBe(true);
+    expect((await getConversationById(id))?.chatgptDomHistoryVerified).toBe(CHATGPT_DOM_HISTORY_VERSION);
     const beforeMessages = await getMessagesByConversationId(id);
     const beforeMessagesRevision = await readDataRevision('messages');
     await syncConversationMessages(id, [last], {
@@ -4817,7 +4818,7 @@ describe('ChatGPT DOM history completeness in IndexedDB', () => {
       diff: { added: [first.messageKey, last.messageKey], updated: [], removed: [] },
       domHistoryVerified: true,
     });
-    expect((await getConversationById(id))?.chatgptDomHistoryVerified).toBe(true);
+    expect((await getConversationById(id))?.chatgptDomHistoryVerified).toBe(CHATGPT_DOM_HISTORY_VERSION);
   });
 
   it('does not certify history from missing or malformed append diffs', async () => {
@@ -4865,7 +4866,7 @@ describe('ChatGPT DOM history completeness in IndexedDB', () => {
       diff: { added: [first.messageKey, last.messageKey], updated: [], removed: [] },
       domHistoryVerified: true,
     });
-    expect((await getConversationById(id))?.chatgptDomHistoryVerified).toBe(true);
+    expect((await getConversationById(id))?.chatgptDomHistoryVerified).toBe(CHATGPT_DOM_HISTORY_VERSION);
 
     await syncConversationMessages(id, later, {
       mode: 'append',
@@ -4891,7 +4892,7 @@ describe('ChatGPT DOM history completeness in IndexedDB', () => {
       diff: { added: [first.messageKey, last.messageKey, ...later.map((m) => m.messageKey)], updated: [], removed: [] },
       domHistoryVerified: true,
     });
-    expect((await getConversationById(id))?.chatgptDomHistoryVerified).toBe(true);
+    expect((await getConversationById(id))?.chatgptDomHistoryVerified).toBe(CHATGPT_DOM_HISTORY_VERSION);
   });
 
   it('revokes historical DOM certification when two conversation records are merged', async () => {
@@ -4915,7 +4916,7 @@ describe('ChatGPT DOM history completeness in IndexedDB', () => {
       [{ messageKey: 'other-user', role: 'user', contentMarkdown: 'other branch', sequence: 2 }],
       { mode: 'append', diff: { added: ['other-user'], updated: [], removed: [] } },
     );
-    expect((await getConversationById(kept.id))?.chatgptDomHistoryVerified).toBe(true);
+    expect((await getConversationById(kept.id))?.chatgptDomHistoryVerified).toBe(CHATGPT_DOM_HISTORY_VERSION);
     await mergeConversationsByIds({ keepConversationId: kept.id, removeConversationId: removed.id });
     expect((await getConversationById(kept.id))?.chatgptDomHistoryVerified).toBeUndefined();
     expect((await getMessagesByConversationId(kept.id)).map((message) => message.messageKey).sort()).toEqual(

@@ -45,7 +45,7 @@ function isDataImageUrl(url: unknown): boolean {
   return /^data:image\/[a-z0-9.+-]+(?:;charset=[a-z0-9._-]+)?(?:;base64)?,/i.test(text);
 }
 
-function parseSrcset(srcset: unknown): Array<{ url: string; score: number }> {
+function parseSrcset(srcset: unknown, allowBlob = false): Array<{ url: string; score: number }> {
   const raw = String(srcset || '').trim();
   if (!raw) return [];
   const items = raw
@@ -57,7 +57,7 @@ function parseSrcset(srcset: unknown): Array<{ url: string; score: number }> {
   for (const item of items) {
     const parts = item.split(/\s+/).filter(Boolean);
     const url = parts[0] ? String(parts[0]).trim() : '';
-    if (!isHttpUrl(url)) continue;
+    if (!isHttpUrl(url) && !(allowBlob && isBlobUrl(url))) continue;
 
     const descriptor = parts[1] ? String(parts[1]).trim() : '';
     let score = 0;
@@ -72,13 +72,18 @@ function parseSrcset(srcset: unknown): Array<{ url: string; score: number }> {
   return output;
 }
 
-function bestImageUrl(image: any): string {
+function isBlobUrl(url: unknown): boolean {
+  return /^blob:/i.test(String(url || '').trim());
+}
+
+function bestImageUrl(image: HTMLImageElement, allowLocalImages = false): string {
   if (!image) return '';
   const current = image.currentSrc ? String(image.currentSrc).trim() : '';
-  if (isHttpUrl(current)) return current;
+  const accepted = (url: string) => isHttpUrl(url) || (allowLocalImages && (isBlobUrl(url) || isDataImageUrl(url)));
+  if (accepted(current)) return current;
 
   const srcset = image.getAttribute ? image.getAttribute('srcset') : '';
-  const fromSrcset = parseSrcset(srcset);
+  const fromSrcset = parseSrcset(srcset, allowLocalImages);
   if (fromSrcset.length) return fromSrcset[0].url;
 
   const src = image.src
@@ -86,22 +91,82 @@ function bestImageUrl(image: any): string {
     : image.getAttribute
       ? String(image.getAttribute('src') || '').trim()
       : '';
-  if (isHttpUrl(src)) return src;
+  if (accepted(src)) return src;
   return '';
 }
 
-export function extractImageUrlsFromElement(element: ParentNode | null): string[] {
+export function extractImageUrlsFromElement(
+  element: ParentNode | null,
+  options: { allowLocalImages?: boolean; filter?: (image: HTMLImageElement) => boolean } = {},
+): string[] {
   if (!element || typeof (element as any).querySelectorAll !== 'function') return [];
-  const images = Array.from((element as any).querySelectorAll('img'));
+  const images = Array.from(element.querySelectorAll('img'));
   const seen = new Set<string>();
   const output: string[] = [];
   for (const image of images) {
-    const url = bestImageUrl(image);
+    if (options.filter && !options.filter(image)) continue;
+    const url = bestImageUrl(image, options.allowLocalImages);
     if (!url || seen.has(url)) continue;
     seen.add(url);
     output.push(url);
   }
   return output;
+}
+
+export function extractBlobImageUrlsFromElement(element: ParentNode | null): string[] {
+  if (!element?.querySelectorAll) return [];
+  const urls = new Set<string>();
+  for (const image of element.querySelectorAll('img')) {
+    const candidates = [
+      image.currentSrc,
+      image.src,
+      ...String(image.getAttribute('srcset') || '')
+        .split(',')
+        .map((item) => item.trim().split(/\s+/)[0]),
+    ];
+    const url = candidates.find(isBlobUrl);
+    if (url) urls.add(url);
+  }
+  return Array.from(urls);
+}
+
+type BlobImageReadResult =
+  | { ok: true; dataUrl: string; bytes: number }
+  | {
+      ok: false;
+      warning:
+        | 'inline_images_fetch_unavailable'
+        | 'inline_images_fetch_failed'
+        | 'inline_images_non_image_blob'
+        | 'inline_images_empty_blob'
+        | 'inline_images_encode_failed';
+    };
+
+export async function readDomBlobImage(
+  window: Window & typeof globalThis,
+  blobUrl: string,
+): Promise<BlobImageReadResult> {
+  const fetchFn = window.fetch || globalThis.fetch;
+  if (typeof fetchFn !== 'function') return { ok: false, warning: 'inline_images_fetch_unavailable' };
+  if (!isBlobUrl(blobUrl)) return { ok: false, warning: 'inline_images_fetch_failed' };
+  try {
+    const response = await fetchFn(blobUrl);
+    if (!response || response.ok === false) return { ok: false, warning: 'inline_images_fetch_failed' };
+    const blob = await response.blob();
+    if (!/^image\//i.test(blob.type)) return { ok: false, warning: 'inline_images_non_image_blob' };
+    if (!blob.size) return { ok: false, warning: 'inline_images_empty_blob' };
+    const FileReaderCtor = window.FileReader || globalThis.FileReader;
+    const dataUrl = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReaderCtor();
+      reader.onerror = reader.onabort = () => reject(reader.error);
+      reader.onload = () => resolve(String(reader.result || ''));
+      reader.readAsDataURL(blob);
+    });
+    if (!isDataImageUrl(dataUrl)) return { ok: false, warning: 'inline_images_encode_failed' };
+    return { ok: true, dataUrl, bytes: blob.size };
+  } catch {
+    return { ok: false, warning: 'inline_images_fetch_failed' };
+  }
 }
 
 export function appendImageMarkdown(

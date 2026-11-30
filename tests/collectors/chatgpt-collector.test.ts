@@ -454,6 +454,107 @@ async function capturePrepared(def: any, options: any = {}) {
 }
 
 describe('chatgpt current DOM', () => {
+  const localPng = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=';
+
+  it.each(['grouped', 'independent'])('captures original uploaded Blob bytes in a %s user message', async (layout) => {
+    const dom = layout === 'grouped' ? current2026Dom() : articleTurnDom();
+    const user = dom.window.document.querySelector(
+      '[data-chatgpt-search-unit-key$=":user"], [data-message-author-role="user"]',
+    )!;
+    user.insertAdjacentHTML(
+      'afterbegin',
+      `
+      <div class="attachments">
+        <button aria-label="用户附件"><img alt="用户附件" src="blob:https://chatgpt.com/upload-original"></button>
+        <img hidden src="blob:https://chatgpt.com/hidden">
+        <img data-markdown-copy="exclude" src="blob:https://chatgpt.com/control">
+      </div>
+    `,
+    );
+    const fetch = vi.fn(async (url: string) => {
+      expect(url).toBe('blob:https://chatgpt.com/upload-original');
+      return {
+        ok: true,
+        blob: async () => new dom.window.Blob([Buffer.from(localPng, 'base64')], { type: 'image/png' }),
+      };
+    });
+    (dom.window as any).fetch = fetch;
+    const snap = await capturePrepared(currentDef(dom));
+    expect(snap.messages[0].role).toBe('user');
+    expect(snap.messages[0].contentMarkdown).toContain(`![](data:image/png;base64,${localPng})`);
+    expect(snap.messages[0].contentMarkdown).not.toContain('blob:');
+    expect(snap.messages[0].captureMergePolicy).toBe('preserve-existing-content-with-images');
+    expect(snap.messages[1].contentMarkdown).not.toContain(localPng);
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('captures image-only messages, mixed data and Blob sources, and responsive Blob sources', async () => {
+    const dom = current2026Dom({ userText: '' });
+    const user = dom.window.document.querySelector('[data-chatgpt-search-unit-key$=":user"]')!;
+    user.insertAdjacentHTML(
+      'afterbegin',
+      `
+      <img src="data:image/png;base64,${localPng}">
+      <img srcset="blob:https://chatgpt.com/small 1x, blob:https://chatgpt.com/full 2x">
+      <img src="blob:https://chatgpt.com/full">
+      <img src="https://example.com/remote.png">
+    `,
+    );
+    const fetch = vi.fn(async (url: string) => {
+      expect(url).toBe('blob:https://chatgpt.com/full');
+      return { ok: true, blob: async () => new dom.window.Blob([Buffer.from('second image')], { type: 'image/png' }) };
+    });
+    (dom.window as any).fetch = fetch;
+    const snap = await capturePrepared(currentDef(dom));
+    expect(snap.messages[0].contentMarkdown).toBe(
+      [
+        `![](data:image/png;base64,${localPng})`,
+        `![](data:image/png;base64,${Buffer.from('second image').toString('base64')})`,
+        '![](https://example.com/remote.png)',
+      ].join('\n'),
+    );
+    expect(fetch).toHaveBeenCalledOnce();
+  });
+
+  it('preserves readable text, reports failed image reads, and retries unchanged Blob identities', async () => {
+    const dom = current2026Dom();
+    dom.window.document
+      .querySelector('[data-chatgpt-search-unit-key$=":user"]')!
+      .insertAdjacentHTML('afterbegin', '<img src="blob:https://chatgpt.com/retry">');
+    const fetch = vi.fn(async () => ({ ok: false }));
+    (dom.window as any).fetch = fetch;
+    const def = currentDef(dom);
+    const prepared = await prepare(def);
+    expect(prepared.reasons).toContain('inline_images_incomplete');
+    expect(prepared.records[0].payload.contentMarkdown).toBe('Current 2026 question');
+    expect(prepared.records[0].payload.contentMarkdown).not.toContain('blob:');
+    fetch.mockImplementation(
+      async () =>
+        ({
+          ok: true,
+          blob: async () => new dom.window.Blob([Buffer.from(localPng, 'base64')], { type: 'image/png' }),
+        }) as any,
+    );
+    const snap = await def.collector.capture({ manual: true, preparedCapture: prepared });
+    expect(snap.messages[0].contentMarkdown).toContain(localPng);
+    expect(snap.captureMeta.completeness).toBe('partial');
+    expect(snap.domHistoryVerified).toBe(false);
+  });
+
+  it('does not attach Blob images in assistant tool chrome to the final answer', async () => {
+    const dom = current2026Dom({
+      assistantBlocks: `
+      <div data-markdown-text-style="assistant-message" data-markdown-text-tone="primary"><p>Final answer.</p></div>
+      <div data-markdown-text-style="assistant-message" data-markdown-text-tone="tertiary"><img src="blob:https://chatgpt.com/tool"></div>
+    `,
+    });
+    const fetch = vi.fn();
+    (dom.window as any).fetch = fetch;
+    const snap = await capturePrepared(currentDef(dom));
+    expect(snap.messages[1].contentMarkdown).toBe('Final answer.');
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
   it('scans upward to the saved key without restoring the initial scroll position', async () => {
     const test = simulatedVirtualHistory(200);
     const def = currentDef(test.dom);

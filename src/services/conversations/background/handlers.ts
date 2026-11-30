@@ -1,4 +1,5 @@
 import { CORE_MESSAGE_TYPES } from '@platform/messaging/message-contracts';
+import { CHATGPT_DOM_HISTORY_VERSION } from '@services/conversations/domain/models';
 import { storageGet } from '@platform/storage/local';
 import {
   deleteConversationsByIds,
@@ -235,7 +236,7 @@ export function registerConversationHandlers(router: AnyRouter, deps: Conversati
       ...(compact
         ? {
             checkpoint: result.conversation?.chatgptApiCheckpoint ?? null,
-            domHistoryVerified: result.conversation?.chatgptDomHistoryVerified === true,
+            domHistoryVerified: result.conversation?.chatgptDomHistoryVerified === CHATGPT_DOM_HISTORY_VERSION,
             messagesRevision: result.messagesRevision,
           }
         : null),

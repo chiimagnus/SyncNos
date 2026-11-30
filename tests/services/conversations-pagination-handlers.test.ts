@@ -1,3 +1,4 @@
+import { CHATGPT_DOM_HISTORY_VERSION } from '@services/conversations/domain/models';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { createBackgroundRouter } from '../../src/platform/messaging/background-router';
@@ -73,6 +74,25 @@ afterEach(() => {
 });
 
 describe('conversations pagination handlers', () => {
+  it.each([true, undefined, CHATGPT_DOM_HISTORY_VERSION])(
+    'trusts only the current DOM history certification (%s)',
+    async (version) => {
+      storageMocks.getConversationTailWindowBySourceAndKey.mockResolvedValue({
+        conversation: { id: 7, chatgptDomHistoryVerified: version },
+        messages: [{ messageKey: 'u1', role: 'user', sequence: 0 }],
+        messagesRevision: 1,
+      });
+      const result = await createRouter().dispatch({
+        type: 'getConversationTailWindowBySourceAndKey',
+        source: 'chatgpt',
+        conversationKey: 'k1',
+        limit: 16,
+        compact: true,
+      });
+      expect(result).toMatchObject({ ok: true, data: { domHistoryVerified: version === CHATGPT_DOM_HISTORY_VERSION } });
+    },
+  );
+
   it('enqueues image recovery without a message rewrite or remote sync', async () => {
     const scheduleImageBackfill = vi.fn(async () => {});
     const onConversationChanged = vi.fn();
