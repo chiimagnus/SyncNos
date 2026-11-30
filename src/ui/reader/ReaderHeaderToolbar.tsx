@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type RefObject } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { autoUpdate, computePosition, flip, offset, shift, size } from '@floating-ui/dom';
 import { ChevronRight, Palette, Pause, Play, Square, Type, Volume2 } from 'lucide-react';
@@ -79,19 +79,22 @@ export function ReaderHeaderToolbar({
     stop: t('readerNarrationStop'),
   } as const;
 
-  const clearCloseTimer = () => {
+  const clearCloseTimer = useCallback(() => {
     if (closeTimerRef.current === null) return;
     clearTimeout(closeTimerRef.current);
     closeTimerRef.current = null;
-  };
-  const transitionPanel = (next: OpenPanel) => {
-    const previous = activeRef.current;
-    if (previous === next) return;
-    if (previous === 'text' || previous === 'narration') void commitPreview().catch(() => {});
-    activeRef.current = next;
-    setOpenPanel(next);
-    setPosition(null);
-  };
+  }, []);
+  const transitionPanel = useCallback(
+    (next: OpenPanel) => {
+      const previous = activeRef.current;
+      if (previous === next) return;
+      if (previous === 'text' || previous === 'narration') void commitPreview().catch(() => {});
+      activeRef.current = next;
+      setOpenPanel(next);
+      setPosition(null);
+    },
+    [commitPreview],
+  );
   const openSubmenu = (panel: Exclude<OpenPanel, null>, trigger: HTMLButtonElement, focus = false) => {
     clearCloseTimer();
     anchorRef.current = trigger;
@@ -102,12 +105,15 @@ export function ReaderHeaderToolbar({
     }
     transitionPanel(panel);
   };
-  const closeSubmenu = (restoreFocus: boolean) => {
-    clearCloseTimer();
-    const anchor = anchorRef.current;
-    transitionPanel(null);
-    if (restoreFocus) anchor?.focus();
-  };
+  const closeSubmenu = useCallback(
+    (restoreFocus: boolean) => {
+      clearCloseTimer();
+      const anchor = anchorRef.current;
+      transitionPanel(null);
+      if (restoreFocus) anchor?.focus();
+    },
+    [clearCloseTimer, transitionPanel],
+  );
   const scheduleClose = () => {
     clearCloseTimer();
     closeTimerRef.current = setTimeout(() => {
@@ -173,7 +179,7 @@ export function ReaderHeaderToolbar({
     };
     document.addEventListener('keydown', onKeyDown, true);
     return () => document.removeEventListener('keydown', onKeyDown, true);
-  }, [openPanel, panelRef]);
+  }, [openPanel, panelRef, closeSubmenu]);
 
   useEffect(
     () => () => {
