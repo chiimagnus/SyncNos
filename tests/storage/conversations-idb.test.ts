@@ -1589,23 +1589,39 @@ describe('conversations storage-idb', () => {
     expect(result[10000]?.messageKey).toBe('m10000');
     expect(result[10000]?.sequence).toBe(10_000);
 
-    // Verifying a complete DOM scan is allowed to inspect all stored keys once;
-    // ordinary append above must remain bounded to the changed keys.
-    await syncConversationMessages(
-      id,
-      result.map((message) => ({
-        messageKey: message.messageKey,
-        role: message.role,
-        contentMarkdown: message.contentMarkdown,
-        sequence: message.sequence,
-        captureSequencePolicy: 'preserve-existing-tail',
-      })),
-      {
-        mode: 'append',
-        diff: { added: result.map((message) => message.messageKey), updated: [], removed: [] },
-        domHistoryVerified: true,
-      },
-    );
+    // Complete certification already owns the entire captured set; use one bulk
+    // working set instead of issuing a point read for each of the 10001 rows.
+    const completeRead = vi.spyOn(IDBIndex.prototype, 'getAll');
+    const pointRead = vi.spyOn(IDBIndex.prototype, 'get');
+    const put = vi.spyOn(IDBObjectStore.prototype, 'put');
+    try {
+      await syncConversationMessages(
+        id,
+        result.map((message) => ({
+          messageKey: message.messageKey,
+          role: message.role,
+          contentMarkdown: message.contentMarkdown,
+          sequence: message.sequence,
+          captureSequencePolicy: 'preserve-existing-tail',
+        })),
+        {
+          mode: 'append',
+          diff: { added: result.map((message) => message.messageKey), updated: [], removed: [] },
+          domHistoryVerified: true,
+        },
+      );
+      expect(
+        completeRead.mock.contexts.filter((index) => (index as IDBIndex).name === 'by_conversationId_sequence'),
+      ).toHaveLength(1);
+      expect(
+        pointRead.mock.contexts.filter((index) => (index as IDBIndex).name === 'by_conversationId_messageKey'),
+      ).toHaveLength(0);
+      expect(put.mock.contexts.filter((store) => (store as IDBObjectStore).name === 'messages')).toHaveLength(0);
+    } finally {
+      completeRead.mockRestore();
+      pointRead.mockRestore();
+      put.mockRestore();
+    }
     expect((await getConversationById(id))?.chatgptDomHistoryVerified).toBe(CHATGPT_DOM_HISTORY_VERSION);
     expect((await getMessagesByConversationId(id)).length).toBe(10_001);
   }, 30_000);

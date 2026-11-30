@@ -1626,22 +1626,22 @@ export async function syncConversationMessages(
         const sequenceOverrides = new Map<string, number>();
         let existingByKey: Map<unknown, any> | null = null;
         let nextTailSequence = 0;
-        if (reconcileKeys.length) {
+        if (reconcileKeys.length || options?.domHistoryVerified === true) {
           const seqIdx = stores.messages.index('by_conversationId_sequence');
           const range = IDBKeyRange.bound([conversationId, -Infinity] as any, [conversationId, Infinity] as any);
           const storedRows = (await reqToPromise(seqIdx.getAll(range) as any)) as any[];
           existingByKey = new Map<unknown, any>();
+          let maxSequence = -Infinity;
           for (const row of storedRows) {
             if (!row || !Object.prototype.hasOwnProperty.call(row, 'messageKey')) continue;
             existingByKey.set(row.messageKey, row);
+            const sequence = Number(row.sequence);
+            if (Number.isFinite(sequence)) maxSequence = Math.max(maxSequence, sequence);
           }
-          const finiteSequences = storedRows
-            .map((row) => Number(row?.sequence))
-            .filter((sequence) => Number.isFinite(sequence));
-          nextTailSequence = finiteSequences.length ? Math.max(...finiteSequences) + 1 : 0;
+          nextTailSequence = Number.isFinite(maxSequence) ? maxSequence + 1 : 0;
 
-          const reconciled = mergeAnchoredMessageOrder(storedRows, reconcileKeys);
-          if (reconciled.anchored && reconciled.changed) {
+          const reconciled = reconcileKeys.length ? mergeAnchoredMessageOrder(storedRows, reconcileKeys) : null;
+          if (reconciled?.anchored && reconciled.changed) {
             const sequenceByKey = new Map(reconciled.keys.map((key, index) => [key, index]));
             for (const key of reconcileKeys) {
               const sequence = sequenceByKey.get(key);
@@ -1737,9 +1737,15 @@ export async function syncConversationMessages(
       const range = IDBKeyRange.bound([conversationId, -Infinity] as any, [conversationId, Infinity] as any);
       const storedRows = (await reqToPromise(seqIdx.getAll(range) as any)) as any[];
       const existingByKey = new Map<unknown, any>();
+      const existingBySequence = new Map<number, any[]>();
       for (const row of storedRows) {
         if (!row || !Object.prototype.hasOwnProperty.call(row, 'messageKey')) continue;
         existingByKey.set(row.messageKey, row);
+        const sequence = Number(row.sequence);
+        if (!Number.isFinite(sequence)) continue;
+        const candidates = existingBySequence.get(sequence);
+        if (candidates) candidates.push(row);
+        else existingBySequence.set(sequence, [row]);
       }
 
       const presentKeys = new Set<string>();
@@ -1755,7 +1761,8 @@ export async function syncConversationMessages(
         const aliasProbe = { ...m, sequence };
         const semanticAlias = existing
           ? null
-          : storedRows.find((candidate) => isSemanticMessageAlias(candidate, aliasProbe)) || null;
+          : existingBySequence.get(sequence)?.find((candidate) => isSemanticMessageAlias(candidate, aliasProbe)) ||
+            null;
         if (semanticAlias?.messageKey) structuralAliasKeys.add(String(semanticAlias.messageKey));
         const semanticBaseline = existing || semanticAlias;
         const existingForResolution = semanticAlias ? { ...semanticAlias, id: undefined } : existing;
