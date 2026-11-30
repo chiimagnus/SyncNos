@@ -5,6 +5,7 @@ import { sendMessage } from '@platform/runtime/runtime';
 import {
   buildChatgptApiSnapshot,
   hasUnfinishedChatgptApiExecution,
+  isUnfinishedChatgptAssistantNode,
   type ChatgptApiSnapshotResult,
 } from '@services/integrations/chatgpt/api-snapshot';
 import type { ChatgptApiCheckpoint } from '@services/conversations/domain/models';
@@ -235,8 +236,10 @@ export async function captureCurrentChatgptConversationViaApi(input?: {
     if (!Array.isArray(messages) || !messages.length || !pageInfo || typeof pageInfo.has_previous_page !== 'boolean') {
       throw apiCaptureError('chatgpt_api_page_schema');
     }
+    // Older page responses may omit the ID, but an explicit mismatch is never safe.
+    if ((page === 0 || data.conversation_id != null) && data.conversation_id !== route.conversationId)
+      throw apiCaptureError('chatgpt_api_conversation_identity');
     if (page === 0) {
-      if (data.conversation_id !== route.conversationId) throw apiCaptureError('chatgpt_api_conversation_identity');
       title = typeof data.title === 'string' ? data.title : 'ChatGPT';
       currentNode = String(data.current_node || '');
       if (!currentNode || currentNode !== messages.at(-1)?.id)
@@ -269,7 +272,21 @@ export async function captureCurrentChatgptConversationViaApi(input?: {
         parentById.set(id, parent);
       }
     }
-    const visible = messages.filter(retainForRendering);
+    const visible = messages.flatMap((message: any) => {
+      if (retainForRendering(message)) return [message];
+      if (!isUnfinishedChatgptAssistantNode(message)) return [];
+      // Carry only execution status across page boundaries, never opaque tool arguments or results.
+      return [
+        {
+          id: message.id,
+          author: message.author,
+          recipient: message.recipient,
+          status: message.status,
+          end_turn: message.end_turn,
+          metadata: { is_complete: message.metadata?.is_complete },
+        },
+      ];
+    });
     if (page === 0 && !visible.some((message: any) => message.id === currentNode)) {
       visible.push(messages.at(-1));
     }
@@ -392,7 +409,7 @@ export async function captureCurrentChatgptConversationViaApi(input?: {
         const stableTail = scopedResult.snapshot.captureMeta.completeness === 'complete' && !currentNodeInProgress;
         assertRoute();
         result = scopedResult;
-        if (!stableTail) {
+        if (currentNodeInProgress) {
           const meta = result.snapshot.captureMeta;
           result.snapshot.captureMeta = {
             ...meta,

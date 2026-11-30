@@ -2213,6 +2213,83 @@ describe('ChatGPT paged API transport', () => {
     expect(pages.calls.map((item) => item.numTurns)).toEqual([10]);
   });
 
+  it('preserves incomplete execution across every page boundary without saving opaque calls', async () => {
+    const nodes = [
+      message({ id: 'q', role: 'user', parts: ['Question'] }),
+      {
+        ...message({
+          id: 'call',
+          role: 'assistant',
+          recipient: 'tool',
+          contentType: 'code',
+          parts: ['private execution payload'],
+          status: 'finished_successfully',
+          parent: 'q',
+        }),
+        end_turn: false,
+      },
+      message({
+        id: 'result',
+        role: 'tool',
+        recipient: 'assistant',
+        hidden: true,
+        parts: ['opaque result'],
+        parent: 'call',
+      }),
+    ];
+    for (let boundary = 1; boundary < nodes.length; boundary += 1) {
+      const pages = requestPages([
+        responsePage(nodes.slice(boundary), true, true),
+        responsePage(nodes.slice(0, boundary), false),
+      ]);
+      const result = await captureCurrentChatgptConversationViaApi({
+        readCurrentUrl: () => base,
+        requestPage: pages.requestPage,
+      });
+      expect(result.snapshot.messages.map((item: any) => item.messageKey)).toEqual(['q']);
+      expect(result.snapshot.captureMeta.reasons).toContain('chatgpt_api_unfinished_turn_partial');
+      expect(result.checkpoint).toBeNull();
+      expect(pages.calls.every((call) => call.numTurns === 10)).toBe(true);
+    }
+  });
+
+  it('never persists an older page that explicitly belongs to another conversation', async () => {
+    const pages = requestPages([
+      responsePage(newer, true, true),
+      { ...responsePage(older, false), conversation_id: 'wrong' },
+    ]);
+    const onPage = vi.fn(async (_page: ReturnType<typeof build>) => {});
+    await expect(
+      captureCurrentChatgptConversationViaApi({ readCurrentUrl: () => base, requestPage: pages.requestPage, onPage }),
+    ).rejects.toMatchObject({ code: 'chatgpt_api_conversation_identity' });
+    expect(onPage).toHaveBeenCalledTimes(1);
+    expect(onPage.mock.calls[0]?.[0]?.snapshot.messages.map((item: any) => item.messageKey)).toEqual([
+      'user-2',
+      'assistant-2',
+    ]);
+  });
+
+  it('stages a generated-image-only page before older history arrives', async () => {
+    const image = message({
+      id: 'image',
+      role: 'tool',
+      contentType: 'multimodal_text',
+      imageTitle: 'Picture',
+      parts: [{ content_type: 'image_asset_pointer', asset_pointer: 'sediment://file_img' }],
+      parent: 'q',
+    });
+    const q = message({ id: 'q', role: 'user', parts: ['Draw'] });
+    const pages = requestPages([responsePage([image], true, true), responsePage([q], false)]);
+    const onPage = vi.fn(async (_page: ReturnType<typeof build>) => {});
+    const result = await captureCurrentChatgptConversationViaApi({
+      readCurrentUrl: () => base,
+      requestPage: pages.requestPage,
+      onPage,
+    });
+    expect(onPage.mock.calls[0]?.[0]?.snapshot.messages.map((item: any) => item.messageKey)).toEqual(['image']);
+    expect(result.snapshot.messages.map((item: any) => item.messageKey)).toEqual(['q', 'image']);
+  });
+
   it('stops at a verified saved user even when older history remains available', async () => {
     const original = requestPages([responsePage([...older, ...newer], false, true)]);
     const full = await captureCurrentChatgptConversationViaApi({

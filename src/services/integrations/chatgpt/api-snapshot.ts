@@ -526,6 +526,17 @@ function currentPageMessages(raw: unknown, currentNode: unknown): any[] {
   return raw;
 }
 
+export function isUnfinishedChatgptAssistantNode(message: any): boolean {
+  return (
+    !isHidden(message) &&
+    messageRole(message) === 'assistant' &&
+    (message.end_turn === false ||
+      message.status === 'in_progress' ||
+      message.status === 'streaming' ||
+      message.metadata?.is_complete === false)
+  );
+}
+
 export function hasUnfinishedChatgptApiExecution(branch: any[]): boolean {
   const lastUserIndex = branch.findLastIndex((message) => messageRole(message) === 'user' && !isHidden(message));
   const latestTurn = branch.slice(lastUserIndex + 1);
@@ -543,17 +554,7 @@ export function hasUnfinishedChatgptApiExecution(branch: any[]): boolean {
         message.metadata?.is_complete === true ||
         message.end_turn === true),
   );
-  return latestTurn
-    .slice(lastFinalIndex + 1)
-    .some(
-      (message) =>
-        !isHidden(message) &&
-        messageRole(message) === 'assistant' &&
-        (message.end_turn === false ||
-          message.status === 'in_progress' ||
-          message.status === 'streaming' ||
-          message.metadata?.is_complete === false),
-    );
+  return latestTurn.slice(lastFinalIndex + 1).some(isUnfinishedChatgptAssistantNode);
 }
 
 function appendBlocks(parts: string[]): string {
