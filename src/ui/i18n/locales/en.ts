@@ -270,6 +270,8 @@ export const en = {
   status: 'Status',
   note: 'Note',
   githubPaths: 'GitHub Paths',
+  groupByDomain: 'Group by domain',
+  groupByDomainHelp: 'Organize notes by source domain on the next sync. Custom attachment folders stay unchanged.',
   githubAttachmentFolderHelp: 'Paths are relative to the GitHub repository root. Use the same attachment path to share a folder. Empty or . means beside each note.',
   obsidianPaths: 'Obsidian Paths',
   aiChatsFolder: 'AI Chats Folder',

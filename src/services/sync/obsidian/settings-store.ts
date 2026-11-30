@@ -1,11 +1,14 @@
 import { storageGet, storageSet } from '@platform/storage/local';
 import {
   DEFAULT_MARKDOWN_ATTACHMENT_FOLDER,
+  MARKDOWN_PATH_FIELDS,
+  type MarkdownPathConfig,
   normalizeAttachmentFolder,
 } from '@services/sync/shared/markdown-attachment-path';
 
 export const OBSIDIAN_STORAGE_KEYS = Object.freeze({
   apiBaseUrl: 'obsidian_api_base_url',
+  groupByDomain: 'obsidian_group_by_domain',
   apiKey: 'obsidian_api_key',
   authHeaderName: 'obsidian_api_auth_header_name',
   chatFolder: 'obsidian_chat_folder',
@@ -18,6 +21,7 @@ export const OBSIDIAN_STORAGE_KEYS = Object.freeze({
 
 export const OBSIDIAN_DEFAULTS = Object.freeze({
   apiBaseUrl: 'http://127.0.0.1:27123',
+  groupByDomain: false,
   authHeaderName: 'Authorization',
   chatFolder: 'SyncNos-AIChats',
   articleFolder: 'SyncNos-WebArticles',
@@ -29,6 +33,7 @@ export const OBSIDIAN_DEFAULTS = Object.freeze({
 
 type SaveSettingsInput = {
   apiBaseUrl?: unknown;
+  groupByDomain?: unknown;
   apiKey?: unknown;
   authHeaderName?: unknown;
   chatFolder?: unknown;
@@ -68,11 +73,33 @@ function normalizeFolder(input: unknown, fallbackFolder: unknown): string {
   return normalized || fallback || '';
 }
 
+export function normalizeObsidianPathConfig(
+  value: Partial<Record<keyof MarkdownPathConfig, unknown>> = {},
+): MarkdownPathConfig {
+  return {
+    groupByDomain: value.groupByDomain === true,
+    chatFolder: normalizeFolder(value.chatFolder, OBSIDIAN_DEFAULTS.chatFolder),
+    articleFolder: normalizeFolder(value.articleFolder, OBSIDIAN_DEFAULTS.articleFolder),
+    videoFolder: normalizeFolder(value.videoFolder, OBSIDIAN_DEFAULTS.videoFolder),
+    chatAttachmentFolder: normalizeAttachmentFolder(value.chatAttachmentFolder),
+    articleAttachmentFolder: normalizeAttachmentFolder(value.articleAttachmentFolder),
+    videoAttachmentFolder: normalizeAttachmentFolder(value.videoAttachmentFolder),
+  };
+}
+
+function pathConfigFromStorage(values: Record<string, unknown>): MarkdownPathConfig {
+  return normalizeObsidianPathConfig({
+    ...Object.fromEntries(MARKDOWN_PATH_FIELDS.map((field) => [field, values[OBSIDIAN_STORAGE_KEYS[field]]])),
+    groupByDomain: values[OBSIDIAN_STORAGE_KEYS.groupByDomain],
+  });
+}
+
 export async function getObsidianSettings() {
   const values = await storageGet([
     OBSIDIAN_STORAGE_KEYS.apiBaseUrl,
     OBSIDIAN_STORAGE_KEYS.apiKey,
     OBSIDIAN_STORAGE_KEYS.authHeaderName,
+    OBSIDIAN_STORAGE_KEYS.groupByDomain,
     OBSIDIAN_STORAGE_KEYS.chatFolder,
     OBSIDIAN_STORAGE_KEYS.articleFolder,
     OBSIDIAN_STORAGE_KEYS.videoFolder,
@@ -84,23 +111,11 @@ export async function getObsidianSettings() {
   const apiBaseUrl = normalizeBaseUrl(values[OBSIDIAN_STORAGE_KEYS.apiBaseUrl]);
   const apiKey = safeString(values[OBSIDIAN_STORAGE_KEYS.apiKey]);
   const authHeaderName = normalizeAuthHeaderName(values[OBSIDIAN_STORAGE_KEYS.authHeaderName]);
-  const chatFolder = normalizeFolder(values[OBSIDIAN_STORAGE_KEYS.chatFolder], OBSIDIAN_DEFAULTS.chatFolder);
-  const articleFolder = normalizeFolder(values[OBSIDIAN_STORAGE_KEYS.articleFolder], OBSIDIAN_DEFAULTS.articleFolder);
-  const videoFolder = normalizeFolder(values[OBSIDIAN_STORAGE_KEYS.videoFolder], OBSIDIAN_DEFAULTS.videoFolder);
-  const chatAttachmentFolder = normalizeAttachmentFolder(values[OBSIDIAN_STORAGE_KEYS.chatAttachmentFolder]);
-  const articleAttachmentFolder = normalizeAttachmentFolder(values[OBSIDIAN_STORAGE_KEYS.articleAttachmentFolder]);
-  const videoAttachmentFolder = normalizeAttachmentFolder(values[OBSIDIAN_STORAGE_KEYS.videoAttachmentFolder]);
-
   return {
     apiBaseUrl,
     authHeaderName,
     apiKeyPresent: !!apiKey,
-    chatFolder,
-    articleFolder,
-    videoFolder,
-    chatAttachmentFolder,
-    articleAttachmentFolder,
-    videoAttachmentFolder,
+    ...pathConfigFromStorage(values),
     apiKeyMasked: apiKey ? '********************************' : '',
   };
 }
@@ -120,6 +135,7 @@ export async function getObsidianConnectionConfig() {
 
 export async function getObsidianPathConfig() {
   const values = await storageGet([
+    OBSIDIAN_STORAGE_KEYS.groupByDomain,
     OBSIDIAN_STORAGE_KEYS.chatFolder,
     OBSIDIAN_STORAGE_KEYS.articleFolder,
     OBSIDIAN_STORAGE_KEYS.videoFolder,
@@ -128,13 +144,9 @@ export async function getObsidianPathConfig() {
     OBSIDIAN_STORAGE_KEYS.videoAttachmentFolder,
   ]);
   return {
-    chatFolder: normalizeFolder(values[OBSIDIAN_STORAGE_KEYS.chatFolder], OBSIDIAN_DEFAULTS.chatFolder),
-    articleFolder: normalizeFolder(values[OBSIDIAN_STORAGE_KEYS.articleFolder], OBSIDIAN_DEFAULTS.articleFolder),
-    videoFolder: normalizeFolder(values[OBSIDIAN_STORAGE_KEYS.videoFolder], OBSIDIAN_DEFAULTS.videoFolder),
-    chatAttachmentFolder: normalizeAttachmentFolder(values[OBSIDIAN_STORAGE_KEYS.chatAttachmentFolder]),
-    articleAttachmentFolder: normalizeAttachmentFolder(values[OBSIDIAN_STORAGE_KEYS.articleAttachmentFolder]),
-    videoAttachmentFolder: normalizeAttachmentFolder(values[OBSIDIAN_STORAGE_KEYS.videoAttachmentFolder]),
+    ...pathConfigFromStorage(values),
     defaults: {
+      groupByDomain: OBSIDIAN_DEFAULTS.groupByDomain,
       chatFolder: OBSIDIAN_DEFAULTS.chatFolder,
       articleFolder: OBSIDIAN_DEFAULTS.articleFolder,
       videoFolder: OBSIDIAN_DEFAULTS.videoFolder,
@@ -155,6 +167,10 @@ export async function saveObsidianSettings(input: SaveSettingsInput = {}) {
   }
   if (input.apiKey != null) {
     payload[OBSIDIAN_STORAGE_KEYS.apiKey] = safeString(input.apiKey);
+  }
+  if (input.groupByDomain != null) {
+    if (typeof input.groupByDomain !== 'boolean') throw new Error('groupByDomain must be a boolean');
+    payload[OBSIDIAN_STORAGE_KEYS.groupByDomain] = input.groupByDomain;
   }
   if (input.chatFolder != null) {
     payload[OBSIDIAN_STORAGE_KEYS.chatFolder] = normalizeFolder(input.chatFolder, OBSIDIAN_DEFAULTS.chatFolder);

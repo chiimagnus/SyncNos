@@ -343,6 +343,8 @@ async function decideSyncModeForConversation({
     client,
     noteJsonAccept: accept,
     folderByKindId,
+    groupByDomain: pathConfig.groupByDomain,
+    findObsolete: true,
     readSyncnosObject: readDefaultSyncnosObject,
   });
 
@@ -362,7 +364,8 @@ async function decideSyncModeForConversation({
   }
 
   const desiredFilePath =
-    safeString(pathResolution?.desiredFilePath) || buildDefaultStableNotePath(convo, { folderByKindId });
+    safeString(pathResolution?.desiredFilePath) ||
+    buildDefaultStableNotePath(convo, { folderByKindId, groupByDomain: pathConfig.groupByDomain });
   const attachmentFolders: Record<string, string> = {
     chat: pathConfig.chatAttachmentFolder,
     article: pathConfig.articleAttachmentFolder,
@@ -375,16 +378,23 @@ async function decideSyncModeForConversation({
     isFinal: false,
     conversationId,
     convo,
+    client,
     filePath: desiredFilePath,
     messages,
     comments: articleComments,
     attachmentFolder,
   };
   const existingPath = pathResolution?.found ? safeString(pathResolution.resolvedFilePath) : '';
-  if (existingPath && existingPath !== desiredFilePath) {
+  const deleteAfterFilePaths = [
+    ...new Set([
+      existingPath,
+      ...('obsoleteFilePaths' in pathResolution ? (pathResolution.obsoleteFilePaths ?? []) : []),
+    ]),
+  ].filter((path) => path && path !== desiredFilePath);
+  if (deleteAfterFilePaths.length) {
     return {
       ...rebuild,
-      deleteAfterFilePath: existingPath,
+      deleteAfterFilePaths,
       mode: forceFull ? 'full_rebuild_forced' : 'full_rebuild_rename',
     };
   }
@@ -524,21 +534,10 @@ async function runSyncConversations({
       if (decision && decision.isFinal) {
         row = decision.row;
       } else if (decision && decision.mode && decision.conversationId) {
-        const clientRes: any = await buildClient();
-        const client = clientRes.ok ? clientRes.client : null;
+        const client = decision.client;
         const currentTitle = toCurrentConversationTitle(decision.convo);
 
-        if (!clientRes.ok || !client) {
-          row = {
-            conversationId,
-            conversationTitle: currentTitle,
-            ok: false,
-            mode: 'failed',
-            appended: 0,
-            error: clientRes.error && clientRes.error.message ? clientRes.error.message : 'client error',
-            at: Date.now(),
-          };
-        } else if (
+        if (
           decision.mode === 'full_rebuild' ||
           decision.mode === 'full_rebuild_forced' ||
           decision.mode === 'full_rebuild_rename'
@@ -577,47 +576,13 @@ async function runSyncConversations({
               source: decision.convo?.source,
               conversationKey: decision.convo?.conversationKey,
             });
-            const deleteAfter = decision.deleteAfterFilePath ? safeString(decision.deleteAfterFilePath) : '';
-            if (
-              deleteAfter &&
-              deleteAfter !== safeString(decision.filePath) &&
-              typeof client.deleteVaultFile === 'function'
-            ) {
-              try {
-                const delRes = await client.deleteVaultFile(deleteAfter);
-                if (!delRes || !delRes.ok) {
-                  row = {
-                    conversationId,
-                    conversationTitle: currentTitle,
-                    ok: false,
-                    mode: 'rename_delete_failed',
-                    appended: decision.messages.length,
-                    error: delRes && delRes.error && delRes.error.message ? delRes.error.message : 'delete failed',
-                    at: Date.now(),
-                  };
-                } else {
-                  row = {
-                    conversationId,
-                    conversationTitle: currentTitle,
-                    ok: true,
-                    mode: decision.mode,
-                    appended: decision.messages.length,
-                    error: '',
-                    at: Date.now(),
-                  };
+            try {
+              for (const oldPath of decision.deleteAfterFilePaths || []) {
+                const deleted = await client.deleteVaultFile(oldPath);
+                if (!deleted?.ok && deleted?.status !== 404) {
+                  throw new Error(deleted?.error?.message || 'delete failed');
                 }
-              } catch (error) {
-                row = {
-                  conversationId,
-                  conversationTitle: currentTitle,
-                  ok: false,
-                  mode: 'rename_delete_failed',
-                  appended: decision.messages.length,
-                  error: error instanceof Error ? error.message : String(error || 'delete failed'),
-                  at: Date.now(),
-                };
               }
-            } else {
               row = {
                 conversationId,
                 conversationTitle: currentTitle,
@@ -625,6 +590,16 @@ async function runSyncConversations({
                 mode: decision.mode,
                 appended: decision.messages.length,
                 error: '',
+                at: Date.now(),
+              };
+            } catch (error) {
+              row = {
+                conversationId,
+                conversationTitle: currentTitle,
+                ok: false,
+                mode: 'rename_delete_failed',
+                appended: decision.messages.length,
+                error: error instanceof Error ? error.message : String(error || 'delete failed'),
                 at: Date.now(),
               };
             }

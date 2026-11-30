@@ -23,6 +23,7 @@ export function registerObsidianSettingsHandlers(router: AnyRouter, deps: Deps) 
       apiBaseUrl: msg.apiBaseUrl,
       apiKey: msg.apiKey,
       authHeaderName: msg.authHeaderName,
+      groupByDomain: msg.groupByDomain,
       chatFolder: msg.chatFolder,
       articleFolder: msg.articleFolder,
       videoFolder: msg.videoFolder,

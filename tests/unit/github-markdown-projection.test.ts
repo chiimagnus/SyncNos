@@ -90,6 +90,41 @@ describe('github markdown projection', () => {
     expect(projection.projectionFingerprint).toMatch(/^[0-9a-f]{64}$/);
   });
 
+  it.each([
+    ['chat', 'AIChats', 'https://www.chatgpt.com/c/one', 'chatgpt.com'],
+    ['article', 'WebArticles', 'https://aistudio.google.com/example', 'aistudio.google.com'],
+    ['video', 'VideosScripts', 'https://www.bilibili.com/video/BV1', 'bilibili.com'],
+  ])('projects %s domain folder with both attachment layouts', async (sourceType, root, url, domain) => {
+    const current = conversation({ sourceType, url });
+    const noteDir = root + '/' + domain;
+    const key = sourceType === 'article' ? 'article_body' : sourceType === 'video' ? 'video_transcript' : 'm1';
+    for (const attachmentFolder of ['.', 'Assets']) {
+      const paths = getGithubPathConfig({
+        groupByDomain: true,
+        chatAttachmentFolder: attachmentFolder,
+        articleAttachmentFolder: attachmentFolder,
+        videoAttachmentFolder: attachmentFolder,
+      });
+      const p = await buildGithubMarkdownProjection({
+        conversation: current,
+        messages: [{ messageKey: key, sequence: 1, role: 'assistant', contentMarkdown: '![image](syncnos-asset://1)' }],
+        paths,
+        imageBatchLoader: batchLoaderFromAssets(new Map([[1, imageAsset(1, [1, 2, 3])]])),
+        blobUploader: async () => ({ sha: 'a'.repeat(40) }),
+      });
+      expect(p.markdownPath).toBe(noteDir + '/' + buildConversationBasename(current) + '.md');
+      expect(p.outputDirectories).toEqual({
+        markdown: noteDir,
+        asset: attachmentFolder === '.' ? noteDir : attachmentFolder,
+      });
+      expect(p.attachments).toHaveLength(1);
+      const relative = p.attachments[0]!.relativeTarget;
+      expect(decodeURIComponent(new URL(relative, 'https://repo.invalid/' + p.markdownPath).pathname.slice(1))).toBe(
+        p.attachments[0]!.path,
+      );
+    }
+  });
+
   it('projects numbered chat headings without modifying frontmatter or the original message bodies', async () => {
     const projection = await buildGithubMarkdownProjection({
       conversation: conversation(),

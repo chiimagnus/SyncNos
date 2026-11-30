@@ -1,4 +1,5 @@
 import type { KeyboardEvent } from 'react';
+import type { MarkdownPathConfig, MarkdownPathField } from '@services/sync/shared/markdown-attachment-path';
 
 import { t } from '@i18n';
 import { SettingsDocsLink } from '@ui/settings/SettingsDocsLink';
@@ -17,23 +18,15 @@ export function ObsidianSettingsSection(props: {
   apiKeyDraft: string;
   apiKeyPresent: boolean;
   apiKeyMasked: string;
-  chatFolder: string;
-  articleFolder: string;
-  videoFolder: string;
-  chatAttachmentFolder: string;
-  articleAttachmentFolder: string;
-  videoAttachmentFolder: string;
+  paths: MarkdownPathConfig;
+  onToggleDomainGrouping: (enabled: boolean) => void;
+  onChangePath: (field: MarkdownPathField, value: string) => void;
+  onSavePath: (field: MarkdownPathField) => void;
   statusText: string;
   obsidianLogoUrl: string;
   onChangeApiBaseUrl: (v: string) => void;
   onChangeAuthHeaderName: (v: string) => void;
   onChangeApiKeyDraft: (v: string) => void;
-  onChangeChatFolder: (v: string) => void;
-  onChangeArticleFolder: (v: string) => void;
-  onChangeVideoFolder: (v: string) => void;
-  onChangeChatAttachmentFolder: (v: string) => void;
-  onChangeArticleAttachmentFolder: (v: string) => void;
-  onChangeVideoAttachmentFolder: (v: string) => void;
   onToggleSyncEnabled: (enabled: boolean) => void;
   onToggleAutoSyncEnabled: (enabled: boolean) => void;
   onSave: () => void;
@@ -49,23 +42,15 @@ export function ObsidianSettingsSection(props: {
     apiKeyDraft,
     apiKeyPresent,
     apiKeyMasked,
-    chatFolder,
-    articleFolder,
-    videoFolder,
-    chatAttachmentFolder,
-    articleAttachmentFolder,
-    videoAttachmentFolder,
+    paths,
+    onToggleDomainGrouping,
+    onChangePath,
+    onSavePath,
     statusText,
     obsidianLogoUrl,
     onChangeApiBaseUrl,
     onChangeAuthHeaderName,
     onChangeApiKeyDraft,
-    onChangeChatFolder,
-    onChangeArticleFolder,
-    onChangeVideoFolder,
-    onChangeChatAttachmentFolder,
-    onChangeArticleAttachmentFolder,
-    onChangeVideoAttachmentFolder,
     onToggleSyncEnabled,
     onToggleAutoSyncEnabled,
     onSave,
@@ -163,25 +148,10 @@ export function ObsidianSettingsSection(props: {
         busy={busy}
         ariaLabel={t('obsidianPaths')}
         note={t('obsidianAttachmentFolderHelp')}
-        paths={{
-          chatFolder,
-          articleFolder,
-          videoFolder,
-          chatAttachmentFolder,
-          articleAttachmentFolder,
-          videoAttachmentFolder,
-        }}
-        onChange={(field, value) =>
-          ({
-            chatFolder: onChangeChatFolder,
-            articleFolder: onChangeArticleFolder,
-            videoFolder: onChangeVideoFolder,
-            chatAttachmentFolder: onChangeChatAttachmentFolder,
-            articleAttachmentFolder: onChangeArticleAttachmentFolder,
-            videoAttachmentFolder: onChangeVideoAttachmentFolder,
-          })[field](value)
-        }
-        onSave={onSave}
+        paths={paths}
+        onChange={onChangePath}
+        onSave={onSavePath}
+        onToggleDomainGrouping={onToggleDomainGrouping}
       />
     </SettingsSyncSection>
   );

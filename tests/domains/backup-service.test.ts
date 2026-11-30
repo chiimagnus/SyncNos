@@ -696,6 +696,25 @@ describe('backup service', () => {
     expect(chromeMock.__store.github_chat_folder).toBe('Notes/AI chats');
   });
 
+  it('restores independent domain grouping switches and rejects non-boolean values before writes', async () => {
+    const chromeMock = mockChromeStorage();
+    // @ts-expect-error test global
+    globalThis.chrome = chromeMock;
+    // @ts-expect-error test global
+    globalThis.browser = undefined;
+    const stats = await importBackupZipMerge(
+      emptyBackupZipEntries({ github_group_by_domain: true, obsidian_group_by_domain: false }),
+    );
+    expect(stats.settingsApplied).toBe(2);
+    expect(chromeMock.__store.github_group_by_domain).toBe(true);
+    expect(chromeMock.__store.obsidian_group_by_domain).toBe(false);
+    await expect(
+      importBackupZipMerge(emptyBackupZipEntries({ github_group_by_domain: 'false', obsidian_group_by_domain: true })),
+    ).rejects.toThrow('Invalid boolean setting');
+    expect(chromeMock.__store.github_group_by_domain).toBe(true);
+    expect(chromeMock.__store.obsidian_group_by_domain).toBe(false);
+  });
+
   it('restores the portable ChatGPT Advanced API capture setting', async () => {
     const chromeMock = mockChromeStorage();
     // @ts-expect-error test global

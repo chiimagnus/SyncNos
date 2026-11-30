@@ -141,18 +141,10 @@ export function SettingsScene(props: SettingsSceneProps) {
     setObsidianApiKeyDraft,
     obsidianApiKeyPresent,
     obsidianApiKeyMasked,
-    obsidianChatFolder,
-    setObsidianChatFolder,
-    obsidianArticleFolder,
-    setObsidianArticleFolder,
-    obsidianVideoFolder,
-    setObsidianVideoFolder,
-    obsidianChatAttachmentFolder,
-    setObsidianChatAttachmentFolder,
-    obsidianArticleAttachmentFolder,
-    setObsidianArticleAttachmentFolder,
-    obsidianVideoAttachmentFolder,
-    setObsidianVideoAttachmentFolder,
+    obsidianPaths,
+    onToggleObsidianDomainGrouping,
+    onChangeObsidianPath,
+    onSaveObsidianPath,
     obsidianStatus,
     onSaveObsidianSettings,
     onTestObsidianConnection,
@@ -168,6 +160,7 @@ export function SettingsScene(props: SettingsSceneProps) {
     onChangeGithubRepository,
     githubBranch,
     githubPaths,
+    onToggleGithubDomainGrouping,
     onChangeGithubPath,
     onSaveGithubPath,
     onChangeGithubBranch,
@@ -370,23 +363,15 @@ export function SettingsScene(props: SettingsSceneProps) {
           apiKeyDraft={obsidianApiKeyDraft}
           apiKeyPresent={obsidianApiKeyPresent}
           apiKeyMasked={obsidianApiKeyMasked}
-          chatFolder={obsidianChatFolder}
-          articleFolder={obsidianArticleFolder}
-          videoFolder={obsidianVideoFolder}
-          chatAttachmentFolder={obsidianChatAttachmentFolder}
-          articleAttachmentFolder={obsidianArticleAttachmentFolder}
-          videoAttachmentFolder={obsidianVideoAttachmentFolder}
+          paths={obsidianPaths}
+          onToggleDomainGrouping={onToggleObsidianDomainGrouping}
+          onChangePath={onChangeObsidianPath}
+          onSavePath={onSaveObsidianPath}
           statusText={obsidianStatus}
           obsidianLogoUrl={getURL('icons/obsidian.svg' as any)}
           onChangeApiBaseUrl={setObsidianApiBaseUrl}
           onChangeAuthHeaderName={setObsidianAuthHeaderName}
           onChangeApiKeyDraft={setObsidianApiKeyDraft}
-          onChangeChatFolder={setObsidianChatFolder}
-          onChangeArticleFolder={setObsidianArticleFolder}
-          onChangeVideoFolder={setObsidianVideoFolder}
-          onChangeChatAttachmentFolder={setObsidianChatAttachmentFolder}
-          onChangeArticleAttachmentFolder={setObsidianArticleAttachmentFolder}
-          onChangeVideoAttachmentFolder={setObsidianVideoAttachmentFolder}
           onToggleSyncEnabled={(enabled) => {
             void onToggleObsidianSyncEnabled(enabled);
           }}
@@ -420,6 +405,7 @@ export function SettingsScene(props: SettingsSceneProps) {
           repository={githubRepository}
           branch={githubBranch}
           paths={githubPaths}
+          onToggleDomainGrouping={onToggleGithubDomainGrouping}
           onChangePath={onChangeGithubPath}
           onSavePath={(field) => {
             void onSaveGithubPath(field);

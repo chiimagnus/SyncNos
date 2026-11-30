@@ -462,6 +462,7 @@ export function startCliNativeBridge(router: Router, deps: BridgeDeps = DEFAULT_
         'chatFolder',
         'articleFolder',
         'videoFolder',
+        'groupByDomain',
       ] as const) {
         if (Object.prototype.hasOwnProperty.call(params, key)) message[key] = params[key];
       }
@@ -514,7 +515,7 @@ export function startCliNativeBridge(router: Router, deps: BridgeDeps = DEFAULT_
     }
     if (method === 'github.config.set') {
       const message: Record<string, unknown> = { type: GITHUB_MESSAGE_TYPES.SAVE_SETTINGS };
-      for (const key of ['repository', 'branch', ...MARKDOWN_PATH_FIELDS]) {
+      for (const key of ['repository', 'branch', 'groupByDomain', ...MARKDOWN_PATH_FIELDS]) {
         if (Object.prototype.hasOwnProperty.call(params, key)) message[key] = params[key];
       }
       postBackgroundResult(await router.dispatch(message, null), (data) => data?.settings ?? {});

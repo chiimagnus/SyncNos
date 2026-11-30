@@ -90,7 +90,12 @@ function safeAuthDto(value: GithubSafeAuthSummary | unknown) {
 
 function safeSettingsDto(value: GithubSettings | any) {
   const fields = (source: any) =>
-    Object.fromEntries([...SETTINGS_FIELDS].map((field) => [field, safeString(source?.[field])]));
+    Object.fromEntries(
+      [...SETTINGS_FIELDS].map((field) => [
+        field,
+        field === 'groupByDomain' ? source?.[field] === true : safeString(source?.[field]),
+      ]),
+    );
   return { ...fields(value), defaults: fields(value?.defaults) };
 }
 

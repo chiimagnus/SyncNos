@@ -267,6 +267,8 @@ export const zh: { [K in TranslationKey]: string } = {
   status: '状态',
   note: '备注',
   githubPaths: 'GitHub 路径',
+  groupByDomain: '按域名创建子文件夹',
+  groupByDomainHelp: '下次同步时按来源网站整理笔记。自定义附件目录不变。',
   githubAttachmentFolderHelp: '路径相对于 GitHub 仓库根目录；各类填写同一目录即可共用。留空或 . 表示与对应笔记同目录。',
   obsidianPaths: 'Obsidian 路径',
   aiChatsFolder: 'AI 对话文件夹',

@@ -11,8 +11,8 @@ const GIT_SHA_RE = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i;
 const GITHUB_SYNC_COMMIT_MESSAGE = 'SyncNos GitHub sync';
 
 export type GithubStagedOperation =
-  | { type: 'write'; path: string; content: string | Uint8Array }
-  | { type: 'reuse'; path: string; sha: string }
+  | { type: 'write'; path: string; content: string | Uint8Array; requireAbsentOrSame?: true }
+  | { type: 'reuse'; path: string; sha: string; requireAbsentOrSame?: true }
   | { type: 'delete'; path: string };
 
 type GithubDeleteResolution =
@@ -144,7 +144,9 @@ export async function resolveGithubTreeOperations(
     }
   }
 
-  async function resolvePath(path: string, deleting: boolean): Promise<GithubDeleteResolution> {
+  async function resolvePath(operation: GithubStagedOperation): Promise<GithubDeleteResolution> {
+    const path = operation.path;
+    const deleting = operation.type === 'delete';
     const segments = path.split('/');
     let currentTreeSha = rootTreeSha;
     for (let index = 0; index < segments.length; index += 1) {
@@ -161,6 +163,23 @@ export async function resolveGithubTreeOperations(
           if (!deleting) throw new GithubGitTransportError('github_git_path_conflict');
           return { path, status: 'failure' };
         }
+        if (operation.type !== 'delete' && operation.requireAbsentOrSame) {
+          // A new output path has no recorded overwrite authority. Identical bytes permit safe retries.
+          if (operation.type === 'reuse') {
+            if (entry.sha !== operation.sha) throw new GithubGitTransportError('github_git_path_conflict');
+          } else {
+            const existing = await api.get<any>(`/repos/${encodedRepository}/git/blobs/${entry.sha}`);
+            const bytes =
+              typeof operation.content === 'string' ? new TextEncoder().encode(operation.content) : operation.content;
+            if (
+              existing?.encoding !== 'base64' ||
+              typeof existing.content !== 'string' ||
+              existing.content.replace(/\s/g, '') !== bytesToBase64(bytes)
+            ) {
+              throw new GithubGitTransportError('github_git_path_conflict');
+            }
+          }
+        }
         return { path, status: 'present' };
       }
       if (entry.type !== 'tree') {
@@ -176,11 +195,11 @@ export async function resolveGithubTreeOperations(
   const kept: GithubStagedOperation[] = [];
   for (const operation of operations) {
     if (operation.type !== 'delete') {
-      await resolvePath(operation.path, false);
+      await resolvePath(operation);
       kept.push(operation);
       continue;
     }
-    const resolution = await resolvePath(operation.path, true);
+    const resolution = await resolvePath(operation);
     deletes.push(resolution);
     if (resolution.status === 'failure') return { operations: [], deletes };
     if (resolution.status === 'present') kept.push(operation);

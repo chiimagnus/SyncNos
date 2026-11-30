@@ -1,7 +1,7 @@
 import { t } from '@i18n';
 import type { MarkdownPathConfig, MarkdownPathField } from '@services/sync/shared/markdown-attachment-path';
 import { settingsTextInputClassName } from '@ui/settings/ui';
-import { SettingsFormRow } from './SettingsFormRow';
+import { SettingsFormRow, SettingsSwitchRow } from './SettingsFormRow';
 import { SettingsGroup } from './SettingsGroup';
 
 export function MarkdownPathSettings({
@@ -11,6 +11,7 @@ export function MarkdownPathSettings({
   paths,
   onChange,
   onSave,
+  onToggleDomainGrouping,
 }: {
   busy: boolean;
   ariaLabel: string;
@@ -18,6 +19,7 @@ export function MarkdownPathSettings({
   paths: MarkdownPathConfig;
   onChange: (field: MarkdownPathField, value: string) => void;
   onSave: (field: MarkdownPathField) => void;
+  onToggleDomainGrouping: (enabled: boolean) => void;
 }) {
   return (
     <SettingsGroup title={t('settingsFolders')} ariaLabel={ariaLabel} note={note}>
@@ -55,6 +57,13 @@ export function MarkdownPathSettings({
           </div>
         );
       })}
+      <SettingsSwitchRow
+        label={t('groupByDomain')}
+        description={t('groupByDomainHelp')}
+        checked={paths.groupByDomain}
+        disabled={busy}
+        onChange={onToggleDomainGrouping}
+      />
     </SettingsGroup>
   );
 }

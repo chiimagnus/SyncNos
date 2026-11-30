@@ -50,6 +50,7 @@ export function GitHubSettingsSection(props: {
   paths: MarkdownPathConfig;
   onChangePath: (field: MarkdownPathField, value: string) => void;
   onSavePath: (field: MarkdownPathField) => void;
+  onToggleDomainGrouping: (enabled: boolean) => void;
   verificationUrl: string;
   appUrl: string;
   installUrl: string;
@@ -83,6 +84,7 @@ export function GitHubSettingsSection(props: {
     paths,
     onChangePath,
     onSavePath,
+    onToggleDomainGrouping,
     verificationUrl,
     appUrl,
     installUrl,
@@ -337,6 +339,7 @@ export function GitHubSettingsSection(props: {
         paths={paths}
         onChange={onChangePath}
         onSave={onSavePath}
+        onToggleDomainGrouping={onToggleDomainGrouping}
       />
     </SettingsSyncSection>
   );

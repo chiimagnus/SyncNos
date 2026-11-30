@@ -121,8 +121,18 @@ describe('github sync planner', () => {
       mode: 'incremental',
     });
 
-    expect(plan.operations).toContainEqual({ type: 'write', path: p.markdownPath, content: p.markdownText });
-    expect(plan.operations).toContainEqual({ type: 'reuse', path: p.attachments[0]!.path, sha: assetSha });
+    expect(plan.operations).toContainEqual({
+      type: 'write',
+      path: p.markdownPath,
+      content: p.markdownText,
+      requireAbsentOrSame: true,
+    });
+    expect(plan.operations).toContainEqual({
+      type: 'reuse',
+      path: p.attachments[0]!.path,
+      sha: assetSha,
+      requireAbsentOrSame: true,
+    });
     expect(plan.operations.some((operation) => operation.type === 'delete')).toBe(false);
   });
 
@@ -142,7 +152,12 @@ describe('github sync planner', () => {
       mode: 'incremental',
     });
 
-    expect(plan.operations).toContainEqual({ type: 'reuse', path: p.markdownPath, sha: markdownSha });
+    expect(plan.operations).toContainEqual({
+      type: 'reuse',
+      path: p.markdownPath,
+      sha: markdownSha,
+      requireAbsentOrSame: true,
+    });
     expect(plan.operations).toContainEqual({ type: 'delete', path: oldPath });
   });
 
@@ -224,8 +239,8 @@ describe('github sync planner', () => {
       },
     });
     expect(plan.operations).toEqual([
-      { type: 'reuse', path: newPath, sha: markdownSha },
-      { type: 'reuse', path: newAsset, sha: assetSha },
+      { type: 'reuse', path: newPath, sha: markdownSha, requireAbsentOrSame: true },
+      { type: 'reuse', path: newAsset, sha: assetSha, requireAbsentOrSame: true },
       { type: 'delete', path: oldPath },
       { type: 'delete', path: oldAsset },
     ]);

@@ -558,6 +558,7 @@ function providerConfigPatch(provider, keyInput, value) {
       'chat-folder': 'chatFolder',
       'article-folder': 'articleFolder',
       'video-folder': 'videoFolder',
+      'group-by-domain': 'groupByDomain',
     },
     github: {
       repository: 'repository',
@@ -565,6 +566,7 @@ function providerConfigPatch(provider, keyInput, value) {
       'chat-folder': 'chatFolder',
       'article-folder': 'articleFolder',
       'video-folder': 'videoFolder',
+      'group-by-domain': 'groupByDomain',
       'chat-attachment-folder': 'chatAttachmentFolder',
       'article-attachment-folder': 'articleAttachmentFolder',
       'video-attachment-folder': 'videoAttachmentFolder',
@@ -573,6 +575,11 @@ function providerConfigPatch(provider, keyInput, value) {
   const target = maps[provider]?.[key];
   if (!target) throw codedError('usage_error', `Unknown ${provider} config key: ${key}`, EXIT.usage);
   if (Array.isArray(target)) return { [target[0]]: { [target[1]]: value } };
+  if (target === 'groupByDomain') {
+    if (value !== 'true' && value !== 'false')
+      throw codedError('usage_error', 'group-by-domain must be true or false', EXIT.usage);
+    return { groupByDomain: value === 'true' };
+  }
   return { [target]: value };
 }
 
@@ -745,11 +752,12 @@ function usage(platform = process.platform) {
     '  feishu auth status|start|disconnect',
     '  feishu config get|set <key> <value>',
     '  obsidian config get|set <key> <value>',
+    '    group-by-domain: true|false',
     '  obsidian test',
     '  github auth status|start|poll|cancel|disconnect',
     '  github repos list',
     '  github config get|set <key> <value>',
-    '    keys: repository, branch, {chat,article,video}-folder, {chat,article,video}-attachment-folder',
+    '    keys: repository, branch, {chat,article,video}-folder, {chat,article,video}-attachment-folder, group-by-domain (true|false)',
     '  github test|init',
     '  sync <conversation-id> [...] --to notion|obsidian|feishu|github [--no-wait] [--timeout <seconds>]',
     '  sync status --provider notion|obsidian|feishu|github',

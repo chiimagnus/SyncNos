@@ -1,3 +1,5 @@
+import { normalizeHostname } from '@services/url-cleaning/hostname';
+
 export const MARKDOWN_PATH_FIELDS = [
   'chatFolder',
   'articleFolder',
@@ -8,7 +10,7 @@ export const MARKDOWN_PATH_FIELDS = [
 ] as const;
 
 export type MarkdownPathField = (typeof MARKDOWN_PATH_FIELDS)[number];
-export type MarkdownPathConfig = Record<MarkdownPathField, string>;
+export type MarkdownPathConfig = Record<MarkdownPathField, string> & { groupByDomain: boolean };
 
 export const DEFAULT_MARKDOWN_ATTACHMENT_FOLDER = '.';
 
@@ -62,4 +64,23 @@ export function resolveAttachmentTarget(noteFilePath: string, folder: string, at
       )
       .join('/'),
   };
+}
+
+export function resolveMarkdownFolder(baseFolder: string, sourceUrl: unknown, groupByDomain: boolean): string {
+  if (!groupByDomain || typeof sourceUrl !== 'string') return baseFolder;
+  try {
+    const url = new URL(sourceUrl);
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') return baseFolder;
+    const domain = normalizeHostname(url.hostname).replace(/^www\./, '');
+    // A hostname must also be a portable single directory name (including on Windows).
+    if (
+      domain.length > 253 ||
+      !/^[a-z0-9-]+(?:\.[a-z0-9-]+)*$/.test(domain) ||
+      /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(domain)
+    )
+      return baseFolder;
+    return baseFolder + '/' + domain;
+  } catch (_error) {
+    return baseFolder;
+  }
 }

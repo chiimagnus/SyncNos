@@ -1429,6 +1429,24 @@ describe('syncnos CLI instance selection', () => {
       });
       expect(githubPath.json.data.chatAttachmentFolder).toBe('Shared assets');
 
+      for (const provider of ['github', 'obsidian']) {
+        const enabled = await run([provider, 'config', 'set', 'group-by-domain', 'true'], runtimeRoot, homeDir);
+        expect(enabled.exitCode).toBe(0);
+        expect(instance.requests.at(-1)).toEqual({ method: provider + '.config.set', params: { groupByDomain: true } });
+        const disabled = await run([provider, 'config', 'set', 'group-by-domain', 'false'], runtimeRoot, homeDir);
+        expect(disabled.exitCode).toBe(0);
+        expect(instance.requests.at(-1)).toEqual({
+          method: provider + '.config.set',
+          params: { groupByDomain: false },
+        });
+        const invalid = await run([provider, 'config', 'set', 'group-by-domain', 'yes'], runtimeRoot, homeDir);
+        expect(invalid.exitCode).not.toBe(0);
+        expect(instance.requests.at(-1)).toEqual({
+          method: provider + '.config.set',
+          params: { groupByDomain: false },
+        });
+      }
+
       const githubPoll = await run(['github', 'auth', 'poll'], runtimeRoot, homeDir);
       expect(githubPoll.exitCode).toBe(0);
       expect(instance.requests.at(-1)).toEqual({ method: 'github.auth.poll', params: {} });

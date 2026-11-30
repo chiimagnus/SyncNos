@@ -970,6 +970,57 @@ describe('GitHub Markdown production-chain integration', () => {
     expect(repeated.items.map((item) => item.status)).toEqual(['no_changes', 'no_changes']);
     expect(fakeGithub.syncRefUpdates).toBe(beforeMoveCommits + 1);
 
+    // Both directions of the domain switch use the same durable migration and image projection.
+    const baseChatPath = markdownPath(movedChat);
+    const baseArticlePath = markdownPath(movedArticle);
+    const beforeGroup = fakeGithub.syncRefUpdates;
+    const groupedSettings = await router.dispatch({ type: GITHUB_MESSAGE_TYPES.SAVE_SETTINGS, groupByDomain: true });
+    expect(groupedSettings).toMatchObject({ ok: true, data: { settings: { groupByDomain: true } } });
+    expect(fakeGithub.syncRefUpdates).toBe(beforeGroup);
+    const grouped = await orchestrator.sync({ conversationIds: [chat.id, article.id], mode: 'incremental' });
+    expect(grouped.items.map((item) => item.status)).toEqual(['synced', 'synced']);
+    expect(fakeGithub.syncRefUpdates).toBe(beforeGroup + 1);
+    const groupedChat = (await backgroundStorage.getSyncMappingByConversation(Number(chat.id)))?.mapping;
+    const groupedArticle = (await backgroundStorage.getSyncMappingByConversation(Number(article.id)))?.mapping;
+    expect(groupedChat?.githubOutputDirectories).toEqual({
+      markdown: 'Notes/AI chats/chatgpt.com',
+      asset: 'Shared assets/图片',
+    });
+    expect(groupedArticle?.githubOutputDirectories).toEqual({
+      markdown: 'Notes/Articles/example.com',
+      asset: 'Shared assets/图片',
+    });
+    expect(fakeGithub.readText(markdownPath(groupedChat))).toContain('../../../Shared%20assets/%E5%9B%BE%E7%89%87/');
+    expect(assetPaths(groupedChat)).toEqual(assetPaths(movedChat));
+    expect(fakeGithub.hasPath(baseChatPath)).toBe(false);
+    expect(fakeGithub.hasPath(baseArticlePath)).toBe(false);
+    expect(
+      (await orchestrator.sync({ conversationIds: [chat.id, article.id], mode: 'incremental' })).transportStatus,
+    ).toBe('not_needed');
+
+    // A new destination is not owned merely because its filename matches the projection.
+    fakeGithub.externalWrite(baseArticlePath, 'Unrelated user file');
+    const beforeConflict = fakeGithub.syncRefUpdates;
+    const conflictMapping = (await backgroundStorage.getSyncMappingByConversation(Number(article.id)))?.mapping;
+    await router.dispatch({ type: GITHUB_MESSAGE_TYPES.SAVE_SETTINGS, groupByDomain: false });
+    const conflict = await orchestrator.sync({ conversationIds: [article.id], mode: 'reconcile' });
+    expect(conflict.items[0]).toMatchObject({ status: 'failed', error: 'github_git_path_conflict' });
+    expect(fakeGithub.syncRefUpdates).toBe(beforeConflict);
+    expect(fakeGithub.readText(baseArticlePath)).toBe('Unrelated user file');
+    expect(fakeGithub.hasPath(markdownPath(groupedArticle))).toBe(true);
+    expect((await backgroundStorage.getSyncMappingByConversation(Number(article.id)))?.mapping).toEqual(
+      conflictMapping,
+    );
+    fakeGithub.externalDelete(baseArticlePath);
+    const flattened = await orchestrator.sync({ conversationIds: [chat.id, article.id], mode: 'incremental' });
+    expect(flattened.items.map((item) => item.status)).toEqual(['synced', 'synced']);
+    expect(fakeGithub.syncRefUpdates).toBe(beforeGroup + 2);
+    expect(fakeGithub.hasPath(baseChatPath)).toBe(true);
+    expect(fakeGithub.hasPath(baseArticlePath)).toBe(true);
+    expect(fakeGithub.hasPath(markdownPath(groupedChat))).toBe(false);
+    expect(fakeGithub.hasPath(markdownPath(groupedArticle))).toBe(false);
+    expect(fakeGithub.hasPath('README.md')).toBe(true);
+
     const chatBeforeDelete = await backgroundStorage.getSyncMappingByConversation(Number(chat.id));
     const deletedRemotePaths = Object.keys(chatBeforeDelete?.mapping?.githubManagedFiles ?? {});
     expect(deletedRemotePaths.length).toBeGreaterThan(0);

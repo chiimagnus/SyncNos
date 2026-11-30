@@ -30,7 +30,8 @@ import { downloadBlobFile, openOrFocusExtensionAppTab } from '@services/shared/w
 import type { Conversation } from '@services/conversations/domain/models';
 import { setSyncProviderEnabled, syncProviderEnabledStorageKey } from '@services/sync/sync-provider-gate';
 import { getGithubPathConfig } from '@services/sync/github/settings-store';
-import type { MarkdownPathConfig, MarkdownPathField } from '@services/sync/shared/markdown-attachment-path';
+import { normalizeObsidianPathConfig } from '@services/sync/obsidian/settings-store';
+import type { MarkdownPathConfig } from '@services/sync/shared/markdown-attachment-path';
 import { GITHUB_AUTH_STATE_KEY } from '@services/sync/github/auth/auth-store';
 import {
   NOTION_INTERNAL_AUTH_ERRORS,
@@ -149,6 +150,93 @@ type RunTaskOptions = {
   fallbackMessage?: string;
   onError?: (message: string) => void;
 };
+
+type RunSettingsTask = (task: () => Promise<void>, options?: RunTaskOptions) => Promise<boolean>;
+type PathKey = keyof MarkdownPathConfig;
+
+async function saveGithubMarkdownPaths(patch: Partial<MarkdownPathConfig>) {
+  const data = unwrap(await send<ApiResponse<any>>(GITHUB_MESSAGE_TYPES.SAVE_SETTINGS, patch));
+  return getGithubPathConfig(data?.settings);
+}
+
+async function saveObsidianMarkdownPaths(patch: Partial<MarkdownPathConfig>) {
+  return normalizeObsidianPathConfig(unwrap(await send<ApiResponse<any>>(OBSIDIAN_MESSAGE_TYPES.SAVE_SETTINGS, patch)));
+}
+
+// Field saves share the settings queue without disabling inputs or overwriting other drafts.
+function useMarkdownPathDrafts(
+  normalize: (value?: Partial<Record<PathKey, unknown>>) => MarkdownPathConfig,
+  savePatch: (patch: Partial<MarkdownPathConfig>) => Promise<MarkdownPathConfig>,
+  runTask: RunSettingsTask,
+  fallbackMessage: string,
+) {
+  const [paths, setPaths] = useState(() => normalize());
+  const draftRef = useRef(paths);
+  const persistedRef = useRef(paths);
+  const revisionRef = useRef<Partial<Record<PathKey, number>>>({});
+  const pendingRef = useRef<Partial<Record<PathKey, number>>>({});
+
+  const apply = useCallback(
+    (value: Partial<Record<PathKey, unknown>>) => {
+      const next = normalize(value);
+      persistedRef.current = next;
+      draftRef.current = next;
+      setPaths(next);
+    },
+    [normalize],
+  );
+
+  const update = useCallback(<K extends PathKey>(field: K, value: MarkdownPathConfig[K]) => {
+    const next = { ...draftRef.current, [field]: value };
+    draftRef.current = next;
+    setPaths(next);
+  }, []);
+
+  const change = useCallback(
+    <K extends PathKey>(field: K, value: MarkdownPathConfig[K]) => {
+      if (draftRef.current[field] === value) return;
+      revisionRef.current[field] = (revisionRef.current[field] ?? 0) + 1;
+      update(field, value);
+    },
+    [update],
+  );
+
+  const save = useCallback(
+    async (field: PathKey) => {
+      const value = draftRef.current[field];
+      const revision = revisionRef.current[field] ?? 0;
+      const pending = pendingRef.current[field];
+      if (pending === revision || (pending === undefined && value === persistedRef.current[field])) return;
+      pendingRef.current[field] = revision;
+      await runTask(
+        async () => {
+          try {
+            if (value !== persistedRef.current[field]) {
+              const saved = await savePatch({ [field]: value });
+              persistedRef.current = { ...persistedRef.current, [field]: saved[field] };
+            }
+          } finally {
+            // A response may normalize or reject this value, but must not replace a newer edit.
+            if ((revisionRef.current[field] ?? 0) === revision) update(field, persistedRef.current[field]);
+            if (pendingRef.current[field] === revision) delete pendingRef.current[field];
+          }
+        },
+        { useBusy: false, fallbackMessage },
+      );
+    },
+    [fallbackMessage, runTask, savePatch, update],
+  );
+
+  const toggle = useCallback(
+    async (enabled: boolean) => {
+      change('groupByDomain', enabled);
+      await save('groupByDomain');
+    },
+    [change, save],
+  );
+
+  return { paths, apply, change, save, toggle };
+}
 
 type UseSettingsSceneControllerArgs = {
   activeSection: SettingsSectionKey;
@@ -297,12 +385,7 @@ export function useSettingsSceneController(args: UseSettingsSceneControllerArgs)
   const [obsidianApiKeyDraft, setObsidianApiKeyDraft] = useState<string>('');
   const [obsidianApiKeyPresent, setObsidianApiKeyPresent] = useState<boolean>(false);
   const [obsidianApiKeyMasked, setObsidianApiKeyMasked] = useState<string>('');
-  const [obsidianChatFolder, setObsidianChatFolder] = useState<string>('');
-  const [obsidianArticleFolder, setObsidianArticleFolder] = useState<string>('');
-  const [obsidianVideoFolder, setObsidianVideoFolder] = useState<string>('');
-  const [obsidianChatAttachmentFolder, setObsidianChatAttachmentFolder] = useState<string>('.');
-  const [obsidianArticleAttachmentFolder, setObsidianArticleAttachmentFolder] = useState<string>('.');
-  const [obsidianVideoAttachmentFolder, setObsidianVideoAttachmentFolder] = useState<string>('.');
+  const obsidianPersistedConnectionRef = useRef({ apiBaseUrl: '', authHeaderName: '' });
   const [obsidianStatus, setObsidianStatus] = useState<string>(t('statusIdle'));
   const [obsidianSyncEnabled, setObsidianSyncEnabled] = useState(true);
   const [obsidianAutoSyncEnabled, setObsidianAutoSyncEnabled] = useState(false);
@@ -323,8 +406,6 @@ export function useSettingsSceneController(args: UseSettingsSceneControllerArgs)
   const githubDevicePollInFlightRef = useRef<Promise<void> | null>(null);
   const [githubRepository, setGithubRepository] = useState('');
   const [githubBranch, setGithubBranch] = useState('');
-  const [githubPaths, setGithubPaths] = useState<MarkdownPathConfig>(() => getGithubPathConfig());
-  const githubPersistedPathsRef = useRef<MarkdownPathConfig>(getGithubPathConfig());
   const githubPersistedBranchRef = useRef('');
   const [githubVerificationUrl, setGithubVerificationUrl] = useState('');
   const [githubAppUrl, setGithubAppUrl] = useState('');
@@ -429,6 +510,26 @@ export function useSettingsSceneController(args: UseSettingsSceneControllerArgs)
     );
     return run;
   }, []);
+
+  const {
+    paths: obsidianPaths,
+    apply: applyObsidianPaths,
+    change: onChangeObsidianPath,
+    save: onSaveObsidianPath,
+    toggle: onToggleObsidianDomainGrouping,
+  } = useMarkdownPathDrafts(
+    normalizeObsidianPathConfig,
+    saveObsidianMarkdownPaths,
+    runTask,
+    'save obsidian settings failed',
+  );
+  const {
+    paths: githubPaths,
+    apply: applyGithubPaths,
+    change: onChangeGithubPath,
+    save: onSaveGithubPath,
+    toggle: onToggleGithubDomainGrouping,
+  } = useMarkdownPathDrafts(getGithubPathConfig, saveGithubMarkdownPaths, runTask, 'github_settings_save_failed');
 
   const setNotionPollingState = useCallback((next: boolean) => {
     notionPollingRef.current = next;
@@ -627,16 +728,14 @@ export function useSettingsSceneController(args: UseSettingsSceneControllerArgs)
       const settings = value?.settings || {};
       const app = value?.app || {};
       applyGithubTargetSettings(settings);
-      const paths = getGithubPathConfig(settings);
-      githubPersistedPathsRef.current = paths;
-      setGithubPaths(paths);
+      applyGithubPaths(settings);
       setGithubVerificationUrl(String(app.verificationUrl || ''));
       setGithubAppUrl(String(app.appUrl || ''));
       setGithubInstallUrl(String(app.installUrl || ''));
       setGithubConnectionTest({ status: 'idle' });
       applyGithubAuth(value?.auth, authSnapshotRequestSeq);
     },
-    [applyGithubAuth, applyGithubTargetSettings],
+    [applyGithubAuth, applyGithubTargetSettings, applyGithubPaths],
   );
 
   const runGithubRepositoryDiscovery = useCallback(async () => {
@@ -833,12 +932,11 @@ export function useSettingsSceneController(args: UseSettingsSceneControllerArgs)
     setObsidianAuthHeaderName(String(obsidianSettings?.authHeaderName || ''));
     setObsidianApiKeyPresent(!!obsidianSettings?.apiKeyPresent);
     setObsidianApiKeyMasked(String(obsidianSettings?.apiKeyMasked || ''));
-    setObsidianChatFolder(String(obsidianSettings?.chatFolder || ''));
-    setObsidianArticleFolder(String(obsidianSettings?.articleFolder || ''));
-    setObsidianVideoFolder(String(obsidianSettings?.videoFolder || ''));
-    setObsidianChatAttachmentFolder(String(obsidianSettings?.chatAttachmentFolder || '.'));
-    setObsidianArticleAttachmentFolder(String(obsidianSettings?.articleAttachmentFolder || '.'));
-    setObsidianVideoAttachmentFolder(String(obsidianSettings?.videoAttachmentFolder || '.'));
+    obsidianPersistedConnectionRef.current = {
+      apiBaseUrl: String(obsidianSettings?.apiBaseUrl || ''),
+      authHeaderName: String(obsidianSettings?.authHeaderName || ''),
+    };
+    applyObsidianPaths(obsidianSettings || {});
     setObsidianApiKeyDraft('');
     setObsidianStatus(t('statusIdle'));
 
@@ -847,6 +945,7 @@ export function useSettingsSceneController(args: UseSettingsSceneControllerArgs)
   }, [
     applyCliIntegrationStatus,
     applyGithubSettingsResponse,
+    applyObsidianPaths,
     readFeishuAuthStatus,
     readNotionAuthStatus,
     setFeishuPollingState,
@@ -1413,32 +1512,6 @@ export function useSettingsSceneController(args: UseSettingsSceneControllerArgs)
     setGithubConnectionTest({ status: 'idle' });
   }, [applyGithubTargetSettings, githubBranch, runTask]);
 
-  const onChangeGithubPath = useCallback((field: MarkdownPathField, value: string) => {
-    setGithubPaths((current) => ({ ...current, [field]: value }));
-  }, []);
-
-  const onSaveGithubPath = useCallback(
-    async (field: MarkdownPathField) => {
-      const value = githubPaths[field];
-      if (value === githubPersistedPathsRef.current[field]) return;
-      const saved = await runTask(
-        async () => {
-          const data = unwrap(await send<ApiResponse<any>>(GITHUB_MESSAGE_TYPES.SAVE_SETTINGS, { [field]: value }));
-          const persisted = getGithubPathConfig(data?.settings);
-          githubPersistedPathsRef.current = persisted;
-          setGithubPaths((current) => (current[field] === value ? { ...current, [field]: persisted[field] } : current));
-        },
-        { fallbackMessage: 'github_settings_save_failed' },
-      );
-      if (!saved) {
-        setGithubPaths((current) =>
-          current[field] === value ? { ...current, [field]: githubPersistedPathsRef.current[field] } : current,
-        );
-      }
-    },
-    [githubPaths, runTask],
-  );
-
   const onTestGithubConnection = useCallback(async () => {
     setGithubConnectionTest({ status: 'testing' });
     await runTask(
@@ -1684,64 +1757,47 @@ export function useSettingsSceneController(args: UseSettingsSceneControllerArgs)
 
   const onSaveObsidianSettings = useCallback(
     async ({ includeApiKey }: { includeApiKey?: boolean } = {}) => {
-      if (busy) return;
-
-      setObsidianStatus(t('statusSaving'));
-      const ok = await runTask(
+      const connection = { apiBaseUrl: obsidianApiBaseUrl, authHeaderName: obsidianAuthHeaderName };
+      const apiKey = includeApiKey && obsidianApiKeyDraft.trim() ? obsidianApiKeyDraft : undefined;
+      await runTask(
         async () => {
-          const payload: any = {
-            apiBaseUrl: obsidianApiBaseUrl,
-            authHeaderName: obsidianAuthHeaderName,
-            chatFolder: obsidianChatFolder,
-            articleFolder: obsidianArticleFolder,
-            videoFolder: obsidianVideoFolder,
-            chatAttachmentFolder: obsidianChatAttachmentFolder,
-            articleAttachmentFolder: obsidianArticleAttachmentFolder,
-            videoAttachmentFolder: obsidianVideoAttachmentFolder,
+          if (
+            !apiKey &&
+            connection.apiBaseUrl === obsidianPersistedConnectionRef.current.apiBaseUrl &&
+            connection.authHeaderName === obsidianPersistedConnectionRef.current.authHeaderName
+          )
+            return;
+          setError(null);
+          setObsidianStatus(t('statusSaving'));
+          const data = unwrap(
+            await send<ApiResponse<any>>(OBSIDIAN_MESSAGE_TYPES.SAVE_SETTINGS, {
+              ...connection,
+              ...(apiKey === undefined ? {} : { apiKey }),
+            }),
+          );
+          const persisted = {
+            apiBaseUrl: String(data?.apiBaseUrl || ''),
+            authHeaderName: String(data?.authHeaderName || ''),
           };
-
-          if (includeApiKey === true && String(obsidianApiKeyDraft || '').trim()) {
-            payload.apiKey = obsidianApiKeyDraft;
-          }
-
-          const response = await send<ApiResponse<any>>(OBSIDIAN_MESSAGE_TYPES.SAVE_SETTINGS, payload);
-          const data = unwrap(response);
-
-          setObsidianApiBaseUrl(String(data?.apiBaseUrl || ''));
-          setObsidianAuthHeaderName(String(data?.authHeaderName || ''));
+          obsidianPersistedConnectionRef.current = persisted;
+          setObsidianApiBaseUrl((current) => (current === connection.apiBaseUrl ? persisted.apiBaseUrl : current));
+          setObsidianAuthHeaderName((current) =>
+            current === connection.authHeaderName ? persisted.authHeaderName : current,
+          );
           setObsidianApiKeyPresent(!!data?.apiKeyPresent);
           setObsidianApiKeyMasked(String(data?.apiKeyMasked || ''));
-          setObsidianChatFolder(String(data?.chatFolder || ''));
-          setObsidianArticleFolder(String(data?.articleFolder || ''));
-          setObsidianVideoFolder(String(data?.videoFolder || ''));
-          setObsidianChatAttachmentFolder(String(data?.chatAttachmentFolder || '.'));
-          setObsidianArticleAttachmentFolder(String(data?.articleAttachmentFolder || '.'));
-          setObsidianVideoAttachmentFolder(String(data?.videoAttachmentFolder || '.'));
-          setObsidianApiKeyDraft('');
+          if (apiKey !== undefined) setObsidianApiKeyDraft((current) => (current === apiKey ? '' : current));
+          setObsidianStatus(t('statusSaved'));
         },
         {
+          useBusy: false,
+          clearError: false,
           fallbackMessage: 'failed',
-          onError: () => {
-            setObsidianStatus(t('statusError'));
-          },
+          onError: () => setObsidianStatus(t('statusError')),
         },
       );
-
-      if (ok) setObsidianStatus(t('statusSaved'));
     },
-    [
-      busy,
-      obsidianApiBaseUrl,
-      obsidianApiKeyDraft,
-      obsidianArticleFolder,
-      obsidianChatAttachmentFolder,
-      obsidianArticleAttachmentFolder,
-      obsidianVideoAttachmentFolder,
-      obsidianAuthHeaderName,
-      obsidianChatFolder,
-      obsidianVideoFolder,
-      runTask,
-    ],
+    [obsidianApiBaseUrl, obsidianApiKeyDraft, obsidianAuthHeaderName, runTask],
   );
 
   const onTestObsidianConnection = useCallback(async () => {
@@ -2367,18 +2423,10 @@ export function useSettingsSceneController(args: UseSettingsSceneControllerArgs)
     setObsidianApiKeyDraft,
     obsidianApiKeyPresent,
     obsidianApiKeyMasked,
-    obsidianChatFolder,
-    setObsidianChatFolder,
-    obsidianArticleFolder,
-    setObsidianArticleFolder,
-    obsidianVideoFolder,
-    setObsidianVideoFolder,
-    obsidianChatAttachmentFolder,
-    setObsidianChatAttachmentFolder,
-    obsidianArticleAttachmentFolder,
-    setObsidianArticleAttachmentFolder,
-    obsidianVideoAttachmentFolder,
-    setObsidianVideoAttachmentFolder,
+    obsidianPaths,
+    onToggleObsidianDomainGrouping,
+    onChangeObsidianPath,
+    onSaveObsidianPath,
     obsidianStatus,
     onSaveObsidianSettings,
     onTestObsidianConnection,
@@ -2394,6 +2442,7 @@ export function useSettingsSceneController(args: UseSettingsSceneControllerArgs)
     onChangeGithubRepository,
     githubBranch,
     githubPaths,
+    onToggleGithubDomainGrouping,
     onChangeGithubPath,
     onSaveGithubPath,
     onChangeGithubBranch,

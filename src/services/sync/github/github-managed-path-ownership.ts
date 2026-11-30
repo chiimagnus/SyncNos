@@ -3,14 +3,17 @@ import { isSafeGithubCleanupPath } from '@platform/idb/github-cleanup-outbox-rec
 import { aiTagForSource, stableConversationId10 } from '@services/conversations/domain/file-naming';
 import { sanitizeFilenamePart } from '@services/conversations/domain/markdown';
 import { GITHUB_DEFAULTS } from '@services/sync/github/settings-store';
-import type { MarkdownPathConfig } from '@services/sync/shared/markdown-attachment-path';
+import { resolveMarkdownFolder, type MarkdownPathConfig } from '@services/sync/shared/markdown-attachment-path';
 
 const GITHUB_MANAGED_ASSET_FILE_RE = /^[0-9a-f]{64}\.[a-z0-9]{1,10}$/;
 
 export function githubPathsForConversation(conversation: any, config: MarkdownPathConfig = GITHUB_DEFAULTS) {
   const kind =
     conversation?.sourceType === 'article' ? 'article' : conversation?.sourceType === 'video' ? 'video' : 'chat';
-  return { folder: config[`${kind}Folder`], attachmentFolder: config[`${kind}AttachmentFolder`] };
+  return {
+    folder: resolveMarkdownFolder(config[`${kind}Folder`], conversation?.url, config.groupByDomain),
+    attachmentFolder: config[`${kind}AttachmentFolder`],
+  };
 }
 
 export function githubAssetIdentityPrefix(conversation: any): string {

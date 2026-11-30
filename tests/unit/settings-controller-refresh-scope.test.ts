@@ -98,6 +98,7 @@ let obsidianStoredAttachmentFolders = {
   videoAttachmentFolder: '.',
 };
 let obsidianSaveMode: 'normal' | 'failed' = 'normal';
+let obsidianSaveBarrier: Promise<void> | undefined;
 
 function ControllerHarness() {
   const snapshot = useSettingsSceneController({ activeSection: 'notion' });
@@ -182,6 +183,7 @@ beforeEach(() => {
     videoAttachmentFolder: '.',
   };
   obsidianSaveMode = 'normal';
+  obsidianSaveBarrier = undefined;
 
   antiHotlinkMocks.load.mockResolvedValue([{ domain: 'initial.example', referer: 'https://initial.example/' }]);
   feishuSettingsMocks.getPathConfig.mockResolvedValue({
@@ -246,10 +248,12 @@ beforeEach(() => {
     }
     if (type === 'obsidianGetSettings' || type === 'obsidianSaveSettings') {
       if (type === 'obsidianSaveSettings') {
+        if (obsidianSaveBarrier) await obsidianSaveBarrier;
         if (obsidianSaveMode === 'failed') return { ok: false, data: null, error: { message: 'storage write failed' } };
         if (obsidianSaveMode === 'normal') {
           for (const field of ['chatAttachmentFolder', 'articleAttachmentFolder', 'videoAttachmentFolder'] as const) {
-            obsidianStoredAttachmentFolders[field] = String(_payload?.[field] || '.');
+            if (_payload?.[field] !== undefined)
+              obsidianStoredAttachmentFolders[field] = String(_payload[field] || '.');
           }
         }
       }
@@ -294,13 +298,29 @@ afterEach(() => {
 });
 
 describe('Settings scoped refresh', () => {
-  it('saves all three attachment paths and rehydrates independent settings', async () => {
+  it('saves attachment paths independently while a previous field save is pending', async () => {
     await renderController();
-    await invoke(() => latestSnapshot!.setObsidianChatAttachmentFolder('Shared/Assets'));
-    await invoke(() => latestSnapshot!.setObsidianArticleAttachmentFolder('Shared/Assets'));
-    await invoke(() => latestSnapshot!.setObsidianVideoAttachmentFolder('Videos/Assets'));
-    await invoke(() => latestSnapshot!.onSaveObsidianSettings());
-    expect(latestSnapshot!.obsidianStatus).toBe('statusSaved');
+    const barrier = deferred<void>();
+    obsidianSaveBarrier = barrier.promise;
+    act(() => latestSnapshot!.onChangeObsidianPath('chatAttachmentFolder', 'Shared/Assets'));
+    const first = begin(() => latestSnapshot!.onSaveObsidianPath('chatAttachmentFolder'));
+    await flushReact();
+    expect(latestSnapshot!.busy).toBe(false);
+    const duplicate = begin(() => latestSnapshot!.onSaveObsidianPath('chatAttachmentFolder'));
+    act(() => latestSnapshot!.onChangeObsidianPath('articleAttachmentFolder', 'Shared/Assets'));
+    const second = begin(() => latestSnapshot!.onSaveObsidianPath('articleAttachmentFolder'));
+    act(() => latestSnapshot!.onChangeObsidianPath('videoAttachmentFolder', 'Videos/Assets'));
+    const third = begin(() => latestSnapshot!.onSaveObsidianPath('videoAttachmentFolder'));
+    expect(latestSnapshot!.obsidianPaths.videoAttachmentFolder).toBe('Videos/Assets');
+    barrier.resolve();
+    await invoke(async () => {
+      await Promise.all([first, duplicate, second, third]);
+    });
+    expect(callsOf('obsidianSaveSettings').map(([, payload]) => payload)).toEqual([
+      { chatAttachmentFolder: 'Shared/Assets' },
+      { articleAttachmentFolder: 'Shared/Assets' },
+      { videoAttachmentFolder: 'Videos/Assets' },
+    ]);
     expect(obsidianStoredAttachmentFolders).toEqual({
       chatAttachmentFolder: 'Shared/Assets',
       articleAttachmentFolder: 'Shared/Assets',
@@ -309,17 +329,54 @@ describe('Settings scoped refresh', () => {
     act(() => root!.unmount());
     root = ReactDOM.createRoot(document.getElementById('root')!);
     await renderController();
-    expect(latestSnapshot!.obsidianArticleAttachmentFolder).toBe('Shared/Assets');
+    expect(latestSnapshot!.obsidianPaths.articleAttachmentFolder).toBe('Shared/Assets');
   });
 
-  it('does not report success when Obsidian settings storage fails', async () => {
+  it('persists a return to the original value even while an earlier save is pending', async () => {
+    await renderController();
+    const barrier = deferred<void>();
+    obsidianSaveBarrier = barrier.promise;
+    act(() => latestSnapshot!.onChangeObsidianPath('chatAttachmentFolder', 'images'));
+    const first = begin(() => latestSnapshot!.onSaveObsidianPath('chatAttachmentFolder'));
+    await flushReact();
+    act(() => latestSnapshot!.onChangeObsidianPath('chatAttachmentFolder', '.'));
+    const second = begin(() => latestSnapshot!.onSaveObsidianPath('chatAttachmentFolder'));
+    barrier.resolve();
+    await invoke(async () => {
+      await Promise.all([first, second]);
+    });
+    expect(callsOf('obsidianSaveSettings').map(([, payload]) => payload)).toEqual([
+      { chatAttachmentFolder: 'images' },
+      { chatAttachmentFolder: '.' },
+    ]);
+    expect(latestSnapshot!.obsidianPaths.chatAttachmentFolder).toBe('.');
+    expect(obsidianStoredAttachmentFolders.chatAttachmentFolder).toBe('.');
+  });
+
+  it('restores only the rejected field and retains newer unsaved drafts', async () => {
     await renderController();
     obsidianSaveMode = 'failed';
-    await invoke(() => latestSnapshot!.setObsidianChatAttachmentFolder('images'));
-    await invoke(() => latestSnapshot!.onSaveObsidianSettings());
-    expect(latestSnapshot!.obsidianChatAttachmentFolder).toBe('images');
-    expect(latestSnapshot!.obsidianStatus).toBe('statusError');
+    act(() => {
+      latestSnapshot!.onChangeObsidianPath('chatAttachmentFolder', 'images');
+      latestSnapshot!.onChangeObsidianPath('articleAttachmentFolder', 'Draft');
+    });
+    await invoke(() => latestSnapshot!.onSaveObsidianPath('chatAttachmentFolder'));
+    expect(latestSnapshot!.obsidianPaths.chatAttachmentFolder).toBe('.');
+    expect(latestSnapshot!.obsidianPaths.articleAttachmentFolder).toBe('Draft');
     expect(latestSnapshot!.error).toBe('storage write failed');
+  });
+
+  it('does not save paths or credentials on an unchanged connection blur', async () => {
+    await renderController();
+    await invoke(() => latestSnapshot!.onSaveObsidianSettings());
+    expect(callsOf('obsidianSaveSettings')).toHaveLength(0);
+    act(() => latestSnapshot!.onChangeObsidianPath('chatAttachmentFolder', 'Draft'));
+    act(() => latestSnapshot!.setObsidianAuthHeaderName('X-API-Key'));
+    await invoke(() => latestSnapshot!.onSaveObsidianSettings());
+    expect(callsOf('obsidianSaveSettings').map(([, payload]) => payload)).toEqual([
+      { apiBaseUrl: 'http://127.0.0.1:27123', authHeaderName: 'X-API-Key' },
+    ]);
+    expect(latestSnapshot!.obsidianPaths.chatAttachmentFolder).toBe('Draft');
   });
 
   it('mount performs one full hydrate without duplicating the anti-hotlink storage read', async () => {
