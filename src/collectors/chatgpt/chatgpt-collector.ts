@@ -114,12 +114,19 @@ export function createChatgptCollectorDef(env: CollectorEnv): CollectorDefinitio
       element?.getAttribute?.('data-message-id') || element?.getAttribute?.('data-chatgpt-selection-message-id') || '',
     ).trim();
     if (messageId) return messageId;
-    const ids = String(element?.getAttribute?.('data-chatgpt-search-message-ids') || '')
-      .trim()
-      .split(/\s+/)
-      .filter(Boolean);
-    const unique = Array.from(new Set(ids));
-    return unique.length === 1 ? unique[0] : '';
+    const ids = searchMessageIds(element);
+    return ids.length === 1 ? ids[0] : '';
+  }
+
+  function searchMessageIds(element: any): string[] {
+    return Array.from(
+      new Set(
+        String(element?.getAttribute?.('data-chatgpt-search-message-ids') || '')
+          .trim()
+          .split(/\s+/)
+          .filter(Boolean),
+      ),
+    );
   }
 
   function stableManualMessageKey(element: any, role: string): string {
@@ -156,7 +163,7 @@ export function createChatgptCollectorDef(env: CollectorEnv): CollectorDefinitio
       const turnId = turnKeyOf(turn);
       if (turnId) push(`turn:${turnId}`);
     }
-    for (const wrapper of getTurnWrappers(root)) {
+    for (const wrapper of getTurnWrappers(root).wrappers) {
       const role = roleFromWrapper(wrapper);
       push(stableManualMessageKey(wrapper, role));
     }
@@ -327,9 +334,10 @@ export function createChatgptCollectorDef(env: CollectorEnv): CollectorDefinitio
     liveRoot: any;
   };
 
-  function getTurnWrappers(root: any): any[] {
-    if (!root?.querySelectorAll) return [];
+  function getTurnWrappers(root: any): { wrappers: any[]; unresolvedIdentity: boolean } {
     const wrappers: any[] = [];
+    let unresolvedIdentity = false;
+    if (!root?.querySelectorAll) return { wrappers, unresolvedIdentity };
     for (const turn of readTurnShells(root)) {
       if (turn.hasAttribute?.('data-turn-id') && !turn.hasAttribute?.('data-turn-key')) {
         const role = String(turn.getAttribute('data-turn') || '');
@@ -344,38 +352,39 @@ export function createChatgptCollectorDef(env: CollectorEnv): CollectorDefinitio
         /:(?:user|assistant)$/.test(String(unit?.getAttribute?.('data-chatgpt-search-unit-key') || '')),
       );
       const assistantUnits = units.filter((unit) => roleFromWrapper(unit) === 'assistant');
-      const coveredIds = new Set(
-        assistantUnits.flatMap((unit) =>
-          String(unit.getAttribute('data-chatgpt-search-message-ids') || '')
-            .split(/\s+/)
-            .filter(Boolean),
-        ),
-      );
+      // A search unit can aggregate several visible replies; its list of IDs is not a message identity.
+      const groupedUnits = assistantUnits.filter((unit) => !directMessageId(unit) && searchMessageIds(unit).length > 1);
+      const independentUnits = units.filter((unit) => !groupedUnits.includes(unit));
+      const independentAssistants = independentUnits.filter((unit) => roleFromWrapper(unit) === 'assistant');
+      const coveredIds = new Set(independentAssistants.map(directMessageId).filter(Boolean));
       const selectedIds = new Set<string>();
-      const selected = (
-        Array.from(turn.querySelectorAll('[data-response-body] [data-chatgpt-selection-message-id]')) as any[]
-      ).filter((node) => {
-        const id = directMessageId(node);
-        if (
-          !id ||
-          node.closest?.(CHATGPT_TURN_SELECTOR) !== turn ||
-          node.parentElement?.closest?.('[data-chatgpt-selection-message-id]') ||
-          isExplicitlyHiddenWithin(node, turn) ||
-          assistantUnits.some((unit) => unit.contains(node)) ||
-          coveredIds.has(id) ||
-          selectedIds.has(id)
-        )
-          return false;
-        selectedIds.add(id);
-        return true;
-      });
-      if (selected.length) wrappers.push(...[...units, ...selected].sort(compareDocumentOrder));
+      const selected = (Array.from(turn.querySelectorAll('[data-chatgpt-selection-message-id]')) as any[]).filter(
+        (node) => {
+          const id = directMessageId(node);
+          if (
+            !id ||
+            node.closest?.(CHATGPT_TURN_SELECTOR) !== turn ||
+            node.parentElement?.closest?.('[data-chatgpt-selection-message-id]') ||
+            isExplicitlyHiddenWithin(node, turn) ||
+            (!node.closest?.('[data-response-body]') && !groupedUnits.some((unit) => unit.contains(node))) ||
+            independentAssistants.some((unit) => unit.contains(node)) ||
+            coveredIds.has(id) ||
+            selectedIds.has(id)
+          )
+            return false;
+          selectedIds.add(id);
+          return true;
+        },
+      );
+      if (groupedUnits.some((unit) => searchMessageIds(unit).some((id) => !selectedIds.has(id) && !coveredIds.has(id))))
+        unresolvedIdentity = true;
+      if (selected.length) wrappers.push(...[...independentUnits, ...selected].sort(compareDocumentOrder));
       else {
-        wrappers.push(...units);
+        wrappers.push(...independentUnits);
         if (!assistantUnits.length && hasFallbackAssistantActivity(turn)) wrappers.push(turn);
       }
     }
-    return wrappers;
+    return { wrappers, unresolvedIdentity };
   }
 
   function roleFromWrapper(wrapper: any): 'user' | 'assistant' {
@@ -625,8 +634,8 @@ export function createChatgptCollectorDef(env: CollectorEnv): CollectorDefinitio
     const descriptors: ChatgptDescriptor[] = [];
     const inputsByKey = new Map<string, ChatgptExtractionInput>();
     if (!root) return { descriptors, inputsByKey, unresolvedIdentity: false };
-    const wrappers = getTurnWrappers(root);
-    let unresolvedIdentity = false;
+    const { wrappers, unresolvedIdentity: groupedIdentityIncomplete } = getTurnWrappers(root);
+    let unresolvedIdentity = groupedIdentityIncomplete;
     const cotByOwner = buildCotAssociations(wrappers, includeInputs);
     const perTurn = new Map<string, number>();
     for (const wrapper of wrappers) {
@@ -636,10 +645,8 @@ export function createChatgptCollectorDef(env: CollectorEnv): CollectorDefinitio
       perTurn.set(turnKey, withinTurn + 1);
       const imageUrls = extractChatgptImageUrlsForRole(wrapper, role);
       const key = stableManualMessageKey(wrapper, role);
-      if (!key) {
-        unresolvedIdentity = true;
-        continue;
-      }
+      if (!directMessageId(wrapper)) unresolvedIdentity = true;
+      if (!key) continue;
       const extractionInput = createCurrentExtractionInput({
         wrapper,
         role,

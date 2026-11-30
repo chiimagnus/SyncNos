@@ -2177,6 +2177,30 @@ A --> B</code></pre>
     expect(snapshot?.messages.slice(1).every((m: any) => m.contentMarkdown.includes('file_reused'))).toBe(true);
   });
 
+  it.each([true, false])(
+    'splits a grouped search unit by real selection IDs (all selections present: %s)',
+    async (all) => {
+      const response = (id: string, text: string) =>
+        `<div data-response-body><div data-chatgpt-selection-message-id="${id}"><div data-markdown-text-style="assistant-message" data-markdown-text-tone="primary"><p>${text}</p><img src="https://chatgpt.com/backend-api/estuary/content?id=file_reused"></div></div></div>`;
+      const dom = currentDom({
+        assistantIds: 'a1 a2 a1',
+        assistantContent: response('a1', 'First') + (all ? response('a2', 'Second') : ''),
+      });
+      const snapshot = await capturePrepared(currentDef(dom));
+      expect(snapshot?.messages.map((item: any) => item.messageKey)).toEqual([
+        'user-message-1',
+        'a1',
+        ...(all ? ['a2'] : []),
+      ]);
+      expect(snapshot?.messages[1]?.contentMarkdown).toContain('First');
+      if (all) expect(snapshot?.messages[2]?.contentMarkdown).toContain('Second');
+      else {
+        expect(snapshot?.captureMeta.completeness).toBe('partial');
+        expect(snapshot?.captureMeta.reasons).toContain('unstable_identity');
+      }
+    },
+  );
+
   it('captures a DIL-only assistant turn without an assistant unit or selection marker', async () => {
     const dom = setupChatgptDom(
       `<div data-turn-key="dil-only-turn">
