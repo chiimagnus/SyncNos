@@ -29,7 +29,7 @@ vi.mock('@services/shared/file-timestamp', () => ({
 
 import { buildConversationBasename } from '@services/conversations/domain/file-naming';
 import { extractZipEntries } from '@services/sync/backup/zip-utils';
-import { buildConversationsJsonZipExport } from '@services/sync/local/json-export';
+import { buildConversationsJsonExport } from '@services/sync/local/json-export';
 
 function conversation(id: number, overrides: Record<string, unknown> = {}) {
   return {
@@ -67,8 +67,14 @@ function asset(id: number, conversationId: number, contentType = 'image/png', by
   } as any;
 }
 
-async function readJsonEntries(blob: Blob): Promise<Array<{ name: string; value: any }>> {
-  const entries = await extractZipEntries(blob);
+async function readJsonEntries(result: { blob: Blob; filename: string }): Promise<Array<{ name: string; value: any }>> {
+  if (result.filename.endsWith('.json')) {
+    expect(result.blob.type).toBe('application/json');
+    return [{ name: result.filename, value: JSON.parse(await result.blob.text()) }];
+  }
+  expect(result.filename.endsWith('.zip')).toBe(true);
+  expect(result.blob.type).toBe('application/zip');
+  const entries = await extractZipEntries(result.blob);
   return [...entries.entries()]
     .filter(([name]) => name.endsWith('.json'))
     .map(([name, bytes]) => ({ name, value: JSON.parse(new TextDecoder().decode(bytes)) }));
@@ -81,6 +87,41 @@ beforeEach(() => {
 });
 
 describe('local JSON v2 export', () => {
+  it('exports a plain JSON file when no attachment materializes and keeps explicit ZIP packaging for the CLI', async () => {
+    const c = conversation(1, { title: '中文 / notes 📚' });
+    const body = [
+      '正文',
+      '![missing](syncnos-asset://99)',
+      '![unavailable](chatgpt-file://file_missing)',
+      '![remote](https://example.com/remote.png)',
+      '![inline](data:image/png;base64,AQID)',
+    ].join('\n');
+    mocks.getConversationDetail.mockResolvedValue({
+      conversationId: 1,
+      messages: [message('m', { contentMarkdown: body })],
+    });
+    mocks.downloadChatgptImagesForStoredConversation.mockResolvedValue([{ ok: false, error: 'unavailable' }]);
+    const direct = await buildConversationsJsonExport({ conversations: [c] });
+    expect(direct.filename).toBe(buildConversationBasename(c) + '.json');
+    expect(direct.blob.type).toBe('application/json');
+    const [entry] = await readJsonEntries(direct);
+    expect(entry.value.attachments).toEqual([]);
+    const markdown = entry.value.messages[0].content.value;
+    expect(markdown).toContain('正文');
+    expect(markdown.match(/\[Image unavailable\]/g)).toHaveLength(2);
+    expect(markdown).toContain('![remote](https://example.com/remote.png)');
+    expect(markdown).toContain('![inline](data:image/png;base64,AQID)');
+    const forced = await buildConversationsJsonExport({ conversations: [c], forceZip: true });
+    expect(forced.filename).toBe('SyncNos-json-20260906-010203.zip');
+    const zip = await extractZipEntries(forced.blob);
+    expect([...zip.keys()]).toEqual([direct.filename]);
+    expect(zip.get(direct.filename)).toEqual(new Uint8Array(await direct.blob.arrayBuffer()));
+  });
+
+  it('rejects an empty selection before packaging', async () => {
+    await expect(buildConversationsJsonExport({ conversations: [] })).rejects.toThrow('No conversations selected');
+  });
+
   it('uses an explicitly injected detail loader instead of the runtime client', async () => {
     const c = conversation(1);
     const loadConversationDetail = vi.fn(async () => ({
@@ -88,7 +129,7 @@ describe('local JSON v2 export', () => {
       messages: [message('m-1', { contentMarkdown: 'Body' })],
     }));
 
-    await buildConversationsJsonZipExport({ conversations: [c], loadConversationDetail });
+    await buildConversationsJsonExport({ conversations: [c], loadConversationDetail });
 
     expect(loadConversationDetail).toHaveBeenCalledWith(1);
     expect(mocks.getConversationDetail).not.toHaveBeenCalled();
@@ -123,10 +164,10 @@ describe('local JSON v2 export', () => {
       ],
     });
 
-    const result = await buildConversationsJsonZipExport({ conversations: [c] });
-    const [entry] = await readJsonEntries(result.zipBlob);
+    const result = await buildConversationsJsonExport({ conversations: [c] });
+    const [entry] = await readJsonEntries(result);
 
-    expect(result.filename).toBe('SyncNos-json-20260906-010203.zip');
+    expect(result.filename).toBe(buildConversationBasename(c) + '.json');
     expect(entry.name).toBe(`${buildConversationBasename(c)}.json`);
     expect(entry.value).toEqual({
       schemaVersion: 2,
@@ -167,9 +208,9 @@ describe('local JSON v2 export', () => {
     });
     mocks.getImageCacheAssetsByIds.mockResolvedValue(new Map([[1, asset(1, 1)]]));
 
-    const result = await buildConversationsJsonZipExport({ conversations: [c] });
-    const entries = await extractZipEntries(result.zipBlob);
-    const [item] = await readJsonEntries(result.zipBlob);
+    const result = await buildConversationsJsonExport({ conversations: [c] });
+    const entries = await extractZipEntries(result.blob);
+    const [item] = await readJsonEntries(result);
     const attachmentPath = item.value.attachments[0].path;
 
     expect(item.value.title).toBe(originalTitle);
@@ -184,7 +225,7 @@ describe('local JSON v2 export', () => {
         const zipPath = join(directory, 'export.zip');
         const destination = join(directory, 'output');
         mkdirSync(destination);
-        writeFileSync(zipPath, new Uint8Array(await result.zipBlob.arrayBuffer()));
+        writeFileSync(zipPath, new Uint8Array(await result.blob.arrayBuffer()));
         execFileSync('/usr/bin/ditto', ['-x', '-k', zipPath, destination]);
         expect(JSON.parse(readFileSync(join(destination, item.name), 'utf8')).title).toBe(originalTitle);
         expect(readFileSync(join(destination, attachmentPath))).toEqual(Buffer.from([1]));
@@ -222,8 +263,8 @@ describe('local JSON v2 export', () => {
           },
     );
 
-    const result = await buildConversationsJsonZipExport({ conversations: [semantic, fallback] });
-    const entries = await readJsonEntries(result.zipBlob);
+    const result = await buildConversationsJsonExport({ conversations: [semantic, fallback] });
+    const entries = await readJsonEntries(result);
     const semanticJson = entries.find(({ value }) => value.key === 'article:semantic')!.value;
     const fallbackJson = entries.find(({ value }) => value.key === 'article:fallback')!.value;
 
@@ -266,8 +307,8 @@ describe('local JSON v2 export', () => {
       ],
     });
 
-    const result = await buildConversationsJsonZipExport({ conversations: [c] });
-    const [entry] = await readJsonEntries(result.zipBlob);
+    const result = await buildConversationsJsonExport({ conversations: [c] });
+    const [entry] = await readJsonEntries(result);
 
     expect(entry.value).toMatchObject({
       schemaVersion: 2,
@@ -306,8 +347,8 @@ describe('local JSON v2 export', () => {
       ],
     });
 
-    const result = await buildConversationsJsonZipExport({ conversations: [c] });
-    const [entry] = await readJsonEntries(result.zipBlob);
+    const result = await buildConversationsJsonExport({ conversations: [c] });
+    const [entry] = await readJsonEntries(result);
     expect(entry.value).toMatchObject({
       type: 'video',
       description: 'Metadata-only description',
@@ -334,8 +375,8 @@ describe('local JSON v2 export', () => {
       ],
     });
 
-    const result = await buildConversationsJsonZipExport({ conversations: [c] });
-    const [entry] = await readJsonEntries(result.zipBlob);
+    const result = await buildConversationsJsonExport({ conversations: [c] });
+    const [entry] = await readJsonEntries(result);
     expect(entry.value).toMatchObject({
       type: 'video',
       description: null,
@@ -356,8 +397,8 @@ describe('local JSON v2 export', () => {
       messages: [message('article_body', { contentMarkdown: '' })],
     });
 
-    const result = await buildConversationsJsonZipExport({ conversations: [c] });
-    const [entry] = await readJsonEntries(result.zipBlob);
+    const result = await buildConversationsJsonExport({ conversations: [c] });
+    const [entry] = await readJsonEntries(result);
 
     expect(entry.value.content).toBeNull();
     expect(entry.value.attachments).toEqual([]);
@@ -388,9 +429,9 @@ describe('local JSON v2 export', () => {
       ]);
     });
 
-    const result = await buildConversationsJsonZipExport({ conversations: [c] });
-    const entries = await extractZipEntries(result.zipBlob);
-    const [jsonEntry] = await readJsonEntries(result.zipBlob);
+    const result = await buildConversationsJsonExport({ conversations: [c] });
+    const entries = await extractZipEntries(result.blob);
+    const [jsonEntry] = await readJsonEntries(result);
     const [first, second] = jsonEntry.value.messages;
 
     expect(mocks.getImageCacheAssetsByIds).toHaveBeenCalledTimes(1);
@@ -428,9 +469,9 @@ describe('local JSON v2 export', () => {
       },
     ]);
 
-    const result = await buildConversationsJsonZipExport({ conversations: [c] });
-    const entries = await extractZipEntries(result.zipBlob);
-    const [entry] = await readJsonEntries(result.zipBlob);
+    const result = await buildConversationsJsonExport({ conversations: [c] });
+    const entries = await extractZipEntries(result.blob);
+    const [entry] = await readJsonEntries(result);
 
     expect(mocks.downloadChatgptImagesForStoredConversation).toHaveBeenCalledWith({
       conversationId: 51,
@@ -456,15 +497,15 @@ describe('local JSON v2 export', () => {
     blobFallback.blob = new Blob([Uint8Array.of(1, 2, 3, 4)], { type: 'image/jpeg' });
     mocks.getImageCacheAssetsByIds.mockResolvedValue(new Map([[6, blobFallback]]));
 
-    let result = await buildConversationsJsonZipExport({ conversations: [c] });
-    let [entry] = await readJsonEntries(result.zipBlob);
+    let result = await buildConversationsJsonExport({ conversations: [c] });
+    let [entry] = await readJsonEntries(result);
     expect(entry.value.attachments).toEqual([{ path: expect.any(String), mediaType: 'image/jpeg', byteSize: 4 }]);
 
     const unknown = asset(6, 6, 'not a mime', [1, 2, 3, 4]);
     unknown.blob = new Blob([Uint8Array.of(1, 2, 3, 4)], { type: '' });
     mocks.getImageCacheAssetsByIds.mockResolvedValue(new Map([[6, unknown]]));
-    result = await buildConversationsJsonZipExport({ conversations: [c] });
-    [entry] = await readJsonEntries(result.zipBlob);
+    result = await buildConversationsJsonExport({ conversations: [c] });
+    [entry] = await readJsonEntries(result);
     expect(entry.value.attachments).toEqual([
       { path: expect.any(String), mediaType: 'application/octet-stream', byteSize: 4 },
     ]);
@@ -483,8 +524,8 @@ describe('local JSON v2 export', () => {
         conversationId: c.id,
         messages: [message(`m-${index}`, { contentMarkdown: 'body' })],
       });
-      const result = await buildConversationsJsonZipExport({ conversations: [c] });
-      const [entry] = await readJsonEntries(result.zipBlob);
+      const result = await buildConversationsJsonExport({ conversations: [c] });
+      const [entry] = await readJsonEntries(result);
       expect(entry.value.lastActivityAt).toBeNull();
       if (index === 0) {
         expect(entry.value.title).toBeNull();
@@ -529,29 +570,29 @@ describe('local JSON v2 export', () => {
 
     for (const item of cases) {
       mocks.getConversationDetail.mockResolvedValueOnce(item.detail);
-      await expect(buildConversationsJsonZipExport({ conversations: [item.conversation] })).rejects.toThrow(item.error);
+      await expect(buildConversationsJsonExport({ conversations: [item.conversation] })).rejects.toThrow(item.error);
     }
   });
 
   it('fails malformed identities, ids, message keys, and mismatched details instead of silently dropping items', async () => {
     mocks.getConversationDetail.mockResolvedValue({ conversationId: 1, messages: [message('m')] });
-    await expect(buildConversationsJsonZipExport({ conversations: [conversation(1, { source: 7 })] })).rejects.toThrow(
+    await expect(buildConversationsJsonExport({ conversations: [conversation(1, { source: 7 })] })).rejects.toThrow(
       'Invalid source',
     );
     await expect(
-      buildConversationsJsonZipExport({ conversations: [conversation(1, { conversationKey: '   ' })] }),
+      buildConversationsJsonExport({ conversations: [conversation(1, { conversationKey: '   ' })] }),
     ).rejects.toThrow('Invalid conversationKey');
     await expect(
-      buildConversationsJsonZipExport({ conversations: [{ ...conversation(1), id: '1' } as any] }),
+      buildConversationsJsonExport({ conversations: [{ ...conversation(1), id: '1' } as any] }),
     ).rejects.toThrow('Invalid conversation id');
 
     mocks.getConversationDetail.mockResolvedValue({ conversationId: 1, messages: [message({ malformed: true })] });
-    await expect(buildConversationsJsonZipExport({ conversations: [conversation(1)] })).rejects.toThrow(
+    await expect(buildConversationsJsonExport({ conversations: [conversation(1)] })).rejects.toThrow(
       'Invalid messageKey',
     );
 
     mocks.getConversationDetail.mockResolvedValue({ conversationId: 99, messages: [] });
-    await expect(buildConversationsJsonZipExport({ conversations: [conversation(1)] })).rejects.toThrow(
+    await expect(buildConversationsJsonExport({ conversations: [conversation(1)] })).rejects.toThrow(
       'conversation detail returned a mismatched id',
     );
   });
@@ -572,11 +613,11 @@ describe('local JSON v2 export', () => {
       messages: [message('article_body', { contentMarkdown: `body-${id}` })],
     }));
 
-    const result = await buildConversationsJsonZipExport({ conversations: items });
-    const entries = await extractZipEntries(result.zipBlob);
+    const result = await buildConversationsJsonExport({ conversations: items });
+    const entries = await extractZipEntries(result.blob);
     const jsonNames = [...entries.keys()].filter((name) => name.endsWith('.json')).sort();
 
     expect(jsonNames).toEqual([`${base}.json`, `${base}-2.json`, `${base}-3.json`].sort());
-    expect(await readJsonEntries(result.zipBlob)).toHaveLength(3);
+    expect(await readJsonEntries(result)).toHaveLength(3);
   });
 });

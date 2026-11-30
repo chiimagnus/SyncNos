@@ -1,3 +1,5 @@
+import { buildLocalTimestampForFilename } from '@services/shared/file-timestamp';
+import { createZipBlob } from '@services/sync/backup/zip-utils';
 import { getImageCacheAssetsByIds, type ImageCacheAsset } from '@services/conversations/data/image-cache-read';
 import { downloadChatgptImagesForStoredConversation } from '@services/integrations/chatgpt/conversation-image-assets';
 import { buildConversationBasename } from '@services/conversations/domain/file-naming';
@@ -61,6 +63,27 @@ export function claimUniqueConversationExportBasename(conversation: Conversation
   }
   usedBasenames.add(candidate);
   return candidate;
+}
+
+export type LocalExportResult = { blob: Blob; filename: string };
+
+export async function finalizeLocalExport(
+  files: Array<{ name: string; data: string | Blob }>,
+  format: 'md' | 'json',
+  forceZip: boolean,
+): Promise<LocalExportResult> {
+  if (!forceZip && files.length === 1) {
+    const file = files[0]!;
+    return {
+      blob: new Blob([file.data], { type: format === 'md' ? 'text/markdown;charset=utf-8' : 'application/json' }),
+      filename: file.name,
+    };
+  }
+
+  return {
+    blob: await createZipBlob(files),
+    filename: `SyncNos-${format}-${buildLocalTimestampForFilename()}.zip`,
+  };
 }
 
 export type MaterializedExportAttachment = {

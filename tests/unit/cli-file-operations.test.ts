@@ -15,10 +15,10 @@ vi.mock('@services/conversations/data/storage', () => ({
   getConversationDetail: (...args: unknown[]) => mocks.getConversationDetail(...args),
 }));
 vi.mock('@services/sync/local/markdown-export', () => ({
-  buildConversationsMarkdownZipExport: (...args: unknown[]) => mocks.buildMarkdown(...args),
+  buildConversationsMarkdownExport: (...args: unknown[]) => mocks.buildMarkdown(...args),
 }));
 vi.mock('@services/sync/local/json-export', () => ({
-  buildConversationsJsonZipExport: (...args: unknown[]) => mocks.buildJson(...args),
+  buildConversationsJsonExport: (...args: unknown[]) => mocks.buildJson(...args),
 }));
 vi.mock('@services/sync/backup/export', () => ({
   exportBackupZip: (...args: unknown[]) => mocks.exportBackupZip(...args),
@@ -45,8 +45,8 @@ function conversation(id: number) {
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.getConversationById.mockImplementation(async (id: number) => conversation(id));
-  mocks.buildMarkdown.mockResolvedValue({ zipBlob: new Blob(['md']), filename: 'md.zip' });
-  mocks.buildJson.mockResolvedValue({ zipBlob: new Blob(['json']), filename: 'json.zip' });
+  mocks.buildMarkdown.mockResolvedValue({ blob: new Blob(['md']), filename: 'md.zip' });
+  mocks.buildJson.mockResolvedValue({ blob: new Blob(['json']), filename: 'json.zip' });
   mocks.exportBackupZip.mockResolvedValue({
     blob: new Blob(['backup']),
     filename: 'backup.zip',
@@ -78,6 +78,7 @@ describe('CLI file operations', () => {
     expect(mocks.buildMarkdown).toHaveBeenCalledWith({
       conversations: [conversation(1), conversation(3)],
       loadConversationDetail: expect.any(Function),
+      forceZip: true,
     });
     const loader = mocks.buildMarkdown.mock.calls[0]?.[0]?.loadConversationDetail;
     await loader(1);
@@ -93,6 +94,7 @@ describe('CLI file operations', () => {
     expect(mocks.buildJson).toHaveBeenCalledWith({
       conversations: [conversation(4)],
       loadConversationDetail: expect.any(Function),
+      forceZip: true,
     });
   });
 

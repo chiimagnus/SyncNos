@@ -1,22 +1,24 @@
 import { getConversationDetail as getConversationDetailFromClient } from '@services/conversations/client/repo';
 import { formatConversationMarkdown } from '@services/conversations/domain/markdown';
 import type { Conversation, ConversationDetail } from '@services/conversations/domain/models';
-import { buildLocalTimestampForFilename } from '@services/shared/file-timestamp';
-import { createZipBlob } from '@services/sync/backup/zip-utils';
 import {
   claimUniqueConversationExportBasename,
+  finalizeLocalExport,
+  type LocalExportResult,
   materializeConversationMarkdownAssets,
 } from '@services/sync/local/export-shared';
 
 export type ConversationDetailLoader = (conversationId: number) => Promise<ConversationDetail>;
 
-export async function buildConversationsMarkdownZipExport({
+export async function buildConversationsMarkdownExport({
   conversations,
   loadConversationDetail = getConversationDetailFromClient,
+  forceZip = false,
 }: {
   conversations: Conversation[];
   loadConversationDetail?: ConversationDetailLoader;
-}): Promise<{ zipBlob: Blob; filename: string }> {
+  forceZip?: boolean;
+}): Promise<LocalExportResult> {
   if (!conversations.length) throw new Error('No conversations selected');
 
   const files: Array<{ name: string; data: string | Blob }> = [];
@@ -40,8 +42,5 @@ export async function buildConversationsMarkdownZipExport({
     files.push(...result.attachments.map(({ path, blob }) => ({ name: path, data: blob })));
   }
 
-  return {
-    zipBlob: await createZipBlob(files),
-    filename: `SyncNos-md-${buildLocalTimestampForFilename()}.zip`,
-  };
+  return finalizeLocalExport(files, 'md', forceZip);
 }

@@ -56,10 +56,10 @@ vi.mock('@services/shared/webext', async (importOriginal) => ({
 }));
 
 vi.mock('@services/sync/local/markdown-export', () => ({
-  buildConversationsMarkdownZipExport: (...args: any[]) => markdownExportMock(...args),
+  buildConversationsMarkdownExport: (...args: any[]) => markdownExportMock(...args),
 }));
 vi.mock('@services/sync/local/json-export', () => ({
-  buildConversationsJsonZipExport: (...args: any[]) => jsonExportMock(...args),
+  buildConversationsJsonExport: (...args: any[]) => jsonExportMock(...args),
 }));
 
 vi.mock('@services/conversations/external-markdown', () => ({
@@ -166,9 +166,12 @@ describe('detail-header-actions', () => {
     writeTextToClipboardMock.mockResolvedValue(true);
     formatConversationMarkdownMock.mockReset();
     formatConversationMarkdownMock.mockResolvedValue('# exact markdown\n');
-    const zipBlob = new Blob(['test'], { type: 'application/zip' });
-    markdownExportMock.mockReset().mockResolvedValue({ zipBlob, filename: 'selected-md.zip' });
-    jsonExportMock.mockReset().mockResolvedValue({ zipBlob, filename: 'selected-json.zip' });
+    markdownExportMock
+      .mockReset()
+      .mockResolvedValue({ blob: new Blob(['# Title'], { type: 'text/markdown' }), filename: 'selected.md' });
+    jsonExportMock
+      .mockReset()
+      .mockResolvedValue({ blob: new Blob(['{}'], { type: 'application/json' }), filename: 'selected.json' });
     downloadBlobFileMock.mockReset();
     storageGetMock.mockReset();
     storageGetMock.mockResolvedValue({});
@@ -268,11 +271,11 @@ describe('detail-header-actions', () => {
     getConversationByIdMock.mockResolvedValue(conversation);
     await byId(actions, 'export-markdown')?.onTrigger();
     expect(markdownExportMock).toHaveBeenCalledWith({ conversations: [conversation] });
-    expect(downloadBlobFileMock).toHaveBeenCalledWith(expect.any(Blob), 'selected-md.zip');
+    expect(downloadBlobFileMock).toHaveBeenCalledWith(expect.any(Blob), 'selected.md');
 
     await byId(actions, 'export-json')?.onTrigger();
     expect(jsonExportMock).toHaveBeenCalledWith({ conversations: [conversation] });
-    expect(downloadBlobFileMock).toHaveBeenCalledWith(expect.any(Blob), 'selected-json.zip');
+    expect(downloadBlobFileMock).toHaveBeenCalledWith(expect.any(Blob), 'selected.json');
 
     getConversationByIdMock.mockResolvedValue(null);
     await expect(byId(actions, 'export-markdown')?.onTrigger()).rejects.toThrow();
