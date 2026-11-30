@@ -39,10 +39,10 @@ async function exportDetailConversation(conversation: Conversation | null | unde
   if (!fresh || Number(fresh.id) !== id) throw new Error(t('exportFailedFallback'));
   const build =
     format === 'markdown'
-      ? (await import('@services/sync/local/markdown-export')).buildConversationsMarkdownZipExport
-      : (await import('@services/sync/local/json-export')).buildConversationsJsonZipExport;
-  const { zipBlob, filename } = await build({ conversations: [fresh] });
-  downloadBlobFile(zipBlob, filename);
+      ? (await import('@services/sync/local/markdown-export')).buildConversationsMarkdownExport
+      : (await import('@services/sync/local/json-export')).buildConversationsJsonExport;
+  const { blob, filename } = await build({ conversations: [fresh] });
+  downloadBlobFile(blob, filename);
 }
 
 const defaultDetailHeaderActionPort: DetailHeaderActionPort = {

@@ -6,10 +6,10 @@ import {
   VIDEO_KIND_ID,
   conversationKinds,
 } from '@services/protocols/conversation-kinds';
-import { buildLocalTimestampForFilename } from '@services/shared/file-timestamp';
-import { createZipBlob } from '@services/sync/backup/zip-utils';
 import {
   claimUniqueConversationExportBasename,
+  finalizeLocalExport,
+  type LocalExportResult,
   materializeConversationMarkdownAssets,
   type MaterializedExportAttachment,
 } from '@services/sync/local/export-shared';
@@ -123,7 +123,7 @@ async function materializeContentMarkdown(input: {
 }): Promise<{
   contents: JsonContent[];
   attachments: JsonAttachment[];
-  zipAttachments: MaterializedExportAttachment[];
+  fileAttachments: MaterializedExportAttachment[];
 }> {
   const markdown = input.contents.flatMap((content) => (content?.format === 'markdown' ? [content.value] : []));
 
@@ -142,7 +142,7 @@ async function materializeContentMarkdown(input: {
   return {
     contents,
     attachments: materialized.attachments.map(({ path, mediaType, byteSize }) => ({ path, mediaType, byteSize })),
-    zipAttachments: materialized.attachments,
+    fileAttachments: materialized.attachments,
   };
 }
 
@@ -167,7 +167,7 @@ async function buildJsonItem(input: {
   messages: ConversationMessage[];
   basename: string;
   nextAttachmentIndex: () => number;
-}): Promise<{ item: JsonExportItem; zipAttachments: MaterializedExportAttachment[] }> {
+}): Promise<{ item: JsonExportItem; fileAttachments: MaterializedExportAttachment[] }> {
   const definition = conversationKinds.pick(input.conversation);
   const kindId = definition?.id;
 
@@ -190,7 +190,7 @@ async function buildJsonItem(input: {
         attachments: materialized.attachments,
         messages: rawMessages.map((message, index) => ({ ...message, content: materialized.contents[index]! })),
       },
-      zipAttachments: materialized.zipAttachments,
+      fileAttachments: materialized.fileAttachments,
     };
   }
 
@@ -210,7 +210,7 @@ async function buildJsonItem(input: {
         publishedAt: nullableMetadataString(input.conversation.publishedAt),
         content: materialized.contents[0]!,
       },
-      zipAttachments: materialized.zipAttachments,
+      fileAttachments: materialized.fileAttachments,
     };
   }
 
@@ -244,7 +244,7 @@ async function buildJsonItem(input: {
             }))
           : [],
       },
-      zipAttachments: materialized.zipAttachments,
+      fileAttachments: materialized.fileAttachments,
     };
   }
 
@@ -253,13 +253,15 @@ async function buildJsonItem(input: {
 
 export type JsonConversationDetailLoader = (conversationId: number) => Promise<ConversationDetail>;
 
-export async function buildConversationsJsonZipExport({
+export async function buildConversationsJsonExport({
   conversations,
   loadConversationDetail = getConversationDetailFromClient,
+  forceZip = false,
 }: {
   conversations: Conversation[];
   loadConversationDetail?: JsonConversationDetailLoader;
-}): Promise<{ zipBlob: Blob; filename: string }> {
+  forceZip?: boolean;
+}): Promise<LocalExportResult> {
   if (!conversations.length) throw new Error('No conversations selected');
 
   const files: Array<{ name: string; data: string | Blob }> = [];
@@ -275,11 +277,8 @@ export async function buildConversationsJsonZipExport({
     const basename = claimUniqueConversationExportBasename(conversation, usedBasenames);
     const built = await buildJsonItem({ conversation, messages: detail.messages, basename, nextAttachmentIndex });
     files.push({ name: `${basename}.json`, data: JSON.stringify(built.item, null, 2) });
-    files.push(...built.zipAttachments.map(({ path, blob }) => ({ name: path, data: blob })));
+    files.push(...built.fileAttachments.map(({ path, blob }) => ({ name: path, data: blob })));
   }
 
-  return {
-    zipBlob: await createZipBlob(files),
-    filename: `SyncNos-json-${buildLocalTimestampForFilename()}.zip`,
-  };
+  return finalizeLocalExport(files, 'json', forceZip);
 }

@@ -36,7 +36,7 @@ vi.mock('@services/shared/file-timestamp', () => ({
 
 import { buildConversationBasename } from '@services/conversations/domain/file-naming';
 import { extractZipEntries } from '@services/sync/backup/zip-utils';
-import { buildConversationsMarkdownZipExport } from '@services/sync/local/markdown-export';
+import { buildConversationsMarkdownExport } from '@services/sync/local/markdown-export';
 
 function conversation(id: number, title: string) {
   return {
@@ -71,9 +71,50 @@ beforeEach(() => {
 });
 
 describe('local markdown export', () => {
+  it('chooses the final file count after materialization and keeps explicit ZIP packaging for the CLI', async () => {
+    const c = conversation(1, '中文 / notes 📚');
+    const body =
+      '正文\n\n![missing](syncnos-asset://99)\n![unavailable](chatgpt-file://file_missing)\n![remote](https://example.com/remote.png)\n![inline](data:image/png;base64,AQID)';
+    mocks.getConversationDetail.mockImplementation(async (id: number) => ({
+      conversationId: id,
+      messages: [{ messageKey: 'article_body', role: 'assistant', contentMarkdown: body }],
+    }));
+    mocks.getImageCacheAssetsByIds.mockResolvedValue(new Map());
+    mocks.downloadChatgptImagesForStoredConversation.mockResolvedValue([{ ok: false, error: 'unavailable' }]);
+    mocks.createZipBlob.mockImplementation((entries: any[]) => mocks.realCreateZipBlob!(entries));
+
+    const direct = await buildConversationsMarkdownExport({ conversations: [c] });
+    expect(direct.filename).toBe(buildConversationBasename(c) + '.md');
+    expect(direct.blob.type).toBe('text/markdown;charset=utf-8');
+    expect(mocks.createZipBlob).not.toHaveBeenCalled();
+    const markdown = await direct.blob.text();
+    expect(markdown).toContain('正文');
+    expect(markdown.match(/\[Image unavailable\]/g)).toHaveLength(2);
+    expect(markdown).toContain('![remote](https://example.com/remote.png)');
+    expect(markdown).toContain('![inline](data:image/png;base64,AQID)');
+    const forced = await buildConversationsMarkdownExport({ conversations: [c], forceZip: true });
+    expect(forced.filename).toBe('SyncNos-md-20260905-010203.zip');
+    const zip = await extractZipEntries(forced.blob);
+    expect([...zip.keys()]).toEqual([direct.filename]);
+    expect(zip.get(direct.filename)).toEqual(new Uint8Array(await direct.blob.arrayBuffer()));
+
+    const multiple = await buildConversationsMarkdownExport({ conversations: [c, conversation(2, 'Two')] });
+    expect(multiple.filename).toBe('SyncNos-md-20260905-010203.zip');
+    expect((await extractZipEntries(multiple.blob)).size).toBe(2);
+  });
+
+  it('rejects empty selection and mismatched details before packaging', async () => {
+    await expect(buildConversationsMarkdownExport({ conversations: [] })).rejects.toThrow('No conversations selected');
+    mocks.getConversationDetail.mockResolvedValue({ conversationId: 2, messages: [] });
+    await expect(buildConversationsMarkdownExport({ conversations: [conversation(1, 'One')] })).rejects.toThrow(
+      'mismatched id',
+    );
+    expect(mocks.createZipBlob).not.toHaveBeenCalled();
+  });
+
   it('fails malformed conversation ids instead of silently dropping selected items', async () => {
     await expect(
-      buildConversationsMarkdownZipExport({ conversations: [{ ...conversation(1, 'One'), id: '1' } as any] }),
+      buildConversationsMarkdownExport({ conversations: [{ ...conversation(1, 'One'), id: '1' } as any] }),
     ).rejects.toThrow('Invalid conversation id');
     expect(mocks.getConversationDetail).not.toHaveBeenCalled();
     expect(mocks.createZipBlob).not.toHaveBeenCalled();
@@ -87,7 +128,7 @@ describe('local markdown export', () => {
     }));
     mocks.getImageCacheAssetsByIds.mockResolvedValue(new Map());
 
-    await buildConversationsMarkdownZipExport({ conversations: [c], loadConversationDetail });
+    await buildConversationsMarkdownExport({ conversations: [c], loadConversationDetail });
 
     expect(loadConversationDetail).toHaveBeenCalledWith(1);
     expect(mocks.getConversationDetail).not.toHaveBeenCalled();
@@ -103,8 +144,8 @@ describe('local markdown export', () => {
     });
     mocks.getImageCacheAssetsByIds.mockResolvedValue(new Map([[11, asset(11, 1)]]));
 
-    const result = await buildConversationsMarkdownZipExport({ conversations: [c] });
-    const entries = await extractZipEntries(result.zipBlob);
+    const result = await buildConversationsMarkdownExport({ conversations: [c] });
+    const entries = await extractZipEntries(result.blob);
     const names = [...entries.keys()];
     const markdownName = names.find((name) => name.endsWith('.md'))!;
     const attachmentName = names.find((name) => name.startsWith('attachments/'))!;
@@ -136,7 +177,7 @@ describe('local markdown export', () => {
     });
     mocks.getImageCacheAssetsByIds.mockResolvedValue(new Map([[11, asset(11, 1, 'image/webp')]]));
 
-    const result = await buildConversationsMarkdownZipExport({ conversations: [c] });
+    const result = await buildConversationsMarkdownExport({ conversations: [c] });
     const files = capturedFiles();
     const markdownFile = files.find((file) => file.name.endsWith('.md'))!;
     const attachment = files.find((file) => file.name.startsWith('attachments/'))!;
@@ -174,12 +215,11 @@ describe('local markdown export', () => {
     });
     mocks.getImageCacheAssetsByIds.mockResolvedValue(new Map());
 
-    const result = await buildConversationsMarkdownZipExport({ conversations: [c] });
-    const markdown = String(capturedFiles().find((file) => file.name.endsWith('.md'))?.data || '');
-    const archive = await extractZipEntries(result.zipBlob);
-    const archiveMarkdown = [...archive.entries()].find(([name]) => name.endsWith('.md'))?.[1];
-    expect(archiveMarkdown).toBeTruthy();
-    expect(new TextDecoder().decode(archiveMarkdown)).toBe(markdown);
+    const result = await buildConversationsMarkdownExport({ conversations: [c] });
+    expect(result.filename).toBe(buildConversationBasename(c) + '.md');
+    expect(result.blob.type).toBe('text/markdown;charset=utf-8');
+    expect(mocks.createZipBlob).not.toHaveBeenCalled();
+    const markdown = await result.blob.text();
     expect(markdown).toContain('## 01 · You — 你觉得呢？');
     expect(markdown).toContain('## 02 · Assistant — 这是我的结论。');
     expect(markdown).toContain('你觉得呢？请解释原因。');
@@ -218,8 +258,9 @@ describe('local markdown export', () => {
       ],
     });
 
-    await buildConversationsMarkdownZipExport({ conversations: [c] });
-    const markdown = String(capturedFiles().find((file) => file.name.endsWith('.md'))?.data || '');
+    const result = await buildConversationsMarkdownExport({ conversations: [c] });
+    const markdown = await result.blob.text();
+    expect(mocks.createZipBlob).not.toHaveBeenCalled();
 
     expect(markdown).toContain('<box>literal user input</box>');
     expect(markdown).toContain('**第 1 步：建立试样**');
@@ -259,7 +300,7 @@ describe('local markdown export', () => {
       },
     ]);
 
-    await buildConversationsMarkdownZipExport({ conversations: [c] });
+    await buildConversationsMarkdownExport({ conversations: [c] });
 
     expect(mocks.downloadChatgptImagesForStoredConversation).toHaveBeenCalledWith({
       conversationId: 1,
@@ -292,10 +333,12 @@ describe('local markdown export', () => {
       ],
     });
 
-    await buildConversationsMarkdownZipExport({ conversations: [c] });
+    const result = await buildConversationsMarkdownExport({ conversations: [c] });
 
     expect(mocks.downloadChatgptImagesForStoredConversation).not.toHaveBeenCalled();
-    const markdown = String(capturedFiles().find((file) => file.name.endsWith('.md'))?.data || '');
+    expect(result.filename).toBe(buildConversationBasename(c) + '.md');
+    expect(mocks.createZipBlob).not.toHaveBeenCalled();
+    const markdown = await result.blob.text();
     expect(markdown).toContain('[Image unavailable]');
     expect(markdown).not.toContain('chatgpt-file://');
     expect(markdown).toContain('before');
@@ -321,7 +364,7 @@ describe('local markdown export', () => {
       ]),
     );
 
-    await buildConversationsMarkdownZipExport({ conversations: [c] });
+    await buildConversationsMarkdownExport({ conversations: [c] });
     const files = capturedFiles();
     const attachment = files.find((file) => file.name.startsWith('attachments/'))!;
     const markdown = String(files.find((file) => file.name.endsWith('.md'))?.data || '');
@@ -354,7 +397,7 @@ describe('local markdown export', () => {
     };
     setup();
 
-    await buildConversationsMarkdownZipExport({ conversations });
+    await buildConversationsMarkdownExport({ conversations });
     const firstFiles = capturedFiles();
     const firstAttachmentNames = firstFiles
       .filter((file) => file.name.startsWith('attachments/'))
@@ -379,7 +422,7 @@ describe('local markdown export', () => {
     vi.clearAllMocks();
     mocks.createZipBlob.mockResolvedValue(new Blob(['zip'], { type: 'application/zip' }));
     setup();
-    await buildConversationsMarkdownZipExport({ conversations });
+    await buildConversationsMarkdownExport({ conversations });
     expect(
       capturedFiles()
         .filter((file) => file.name.startsWith('attachments/'))
@@ -417,8 +460,9 @@ describe('local markdown export', () => {
       ],
     });
 
-    await buildConversationsMarkdownZipExport({ conversations: [c] });
-    const markdown = String(capturedFiles().find((file) => file.name.endsWith('.md'))?.data || '');
+    const result = await buildConversationsMarkdownExport({ conversations: [c] });
+    const markdown = await result.blob.text();
+    expect(mocks.createZipBlob).not.toHaveBeenCalled();
 
     expect(markdown).toContain('# Video Talk');
     expect(markdown).toContain('- Platform: bilibili');
@@ -455,8 +499,9 @@ describe('local markdown export', () => {
       ],
     });
 
-    await buildConversationsMarkdownZipExport({ conversations: [c] });
-    const markdown = String(capturedFiles().find((file) => file.name.endsWith('.md'))?.data || '');
+    const result = await buildConversationsMarkdownExport({ conversations: [c] });
+    const markdown = await result.blob.text();
+    expect(mocks.createZipBlob).not.toHaveBeenCalled();
     expect(markdown).toContain('## Description\n\nDescription without subtitles');
     expect(markdown).toContain('## Chapters\n\n- [00:00 → 00:45] Intro only');
     expect(markdown).not.toContain('## Transcript');
@@ -482,8 +527,9 @@ describe('local markdown export', () => {
       ],
     });
 
-    await buildConversationsMarkdownZipExport({ conversations: [c] });
-    const markdown = String(capturedFiles().find((file) => file.name.endsWith('.md'))?.data || '');
+    const result = await buildConversationsMarkdownExport({ conversations: [c] });
+    const markdown = await result.blob.text();
+    expect(mocks.createZipBlob).not.toHaveBeenCalled();
     expect(markdown).not.toContain('- Duration: 0s');
     expect(markdown).not.toContain('- Duration:');
   });
@@ -511,7 +557,7 @@ describe('local markdown export', () => {
     );
 
     mocks.createZipBlob.mockImplementation((entries: any[]) => mocks.realCreateZipBlob!(entries));
-    const result = await buildConversationsMarkdownZipExport({ conversations: items });
+    const result = await buildConversationsMarkdownExport({ conversations: items });
     const files = capturedFiles();
     const markdownNames = files.filter((file) => file.name.endsWith('.md')).map((file) => file.name);
     const attachment = files.find((file) => file.name.startsWith('attachments/'))!;
@@ -522,7 +568,7 @@ describe('local markdown export', () => {
     expect(attachment.name).toMatch(new RegExp(`^attachments/${base}-2-0001\\.png$`));
     expect(String(secondMarkdown.data)).toContain(attachment.name);
 
-    const zipEntries = await extractZipEntries(result.zipBlob);
+    const zipEntries = await extractZipEntries(result.blob);
     expect(Array.from(zipEntries.keys()).sort()).toEqual(
       [`${base}.md`, `${base}-2.md`, `${base}-3.md`, attachment.name].sort(),
     );

@@ -3,8 +3,8 @@ import type { Conversation } from '@services/conversations/domain/models';
 import { exportBackupZip } from '@services/sync/backup/export';
 import { importBackupZipMerge } from '@services/sync/backup/import';
 import { extractZipEntries } from '@services/sync/backup/zip-utils';
-import { buildConversationsJsonZipExport } from '@services/sync/local/json-export';
-import { buildConversationsMarkdownZipExport } from '@services/sync/local/markdown-export';
+import { buildConversationsJsonExport } from '@services/sync/local/json-export';
+import { buildConversationsMarkdownExport } from '@services/sync/local/markdown-export';
 
 export class CliFileOperationError extends Error {
   code: string;
@@ -49,12 +49,13 @@ async function loadConversationsOrThrow(value: unknown): Promise<Conversation[]>
 
 export async function prepareMarkdownExport(conversationIds: unknown): Promise<PreparedCliExport> {
   const conversations = await loadConversationsOrThrow(conversationIds);
-  const result = await buildConversationsMarkdownZipExport({
+  const result = await buildConversationsMarkdownExport({
     conversations,
     loadConversationDetail: getConversationDetail,
+    forceZip: true,
   });
   return {
-    blob: result.zipBlob,
+    blob: result.blob,
     suggestedFilename: result.filename,
     metadata: { format: 'markdown', conversationCount: conversations.length },
   };
@@ -62,12 +63,13 @@ export async function prepareMarkdownExport(conversationIds: unknown): Promise<P
 
 export async function prepareJsonExport(conversationIds: unknown): Promise<PreparedCliExport> {
   const conversations = await loadConversationsOrThrow(conversationIds);
-  const result = await buildConversationsJsonZipExport({
+  const result = await buildConversationsJsonExport({
     conversations,
     loadConversationDetail: getConversationDetail,
+    forceZip: true,
   });
   return {
-    blob: result.zipBlob,
+    blob: result.blob,
     suggestedFilename: result.filename,
     metadata: { format: 'json', schemaVersion: 2, conversationCount: conversations.length },
   };

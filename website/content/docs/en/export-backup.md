@@ -9,8 +9,9 @@ description: Export readable files or create a Backup that SyncNos can restore l
 
 ## Export
 
-Select items in the local library and export a Markdown or JSON ZIP. Available local images
-are included; missing images do not block text export.
+Select items in the local library and export Markdown or JSON. If only one file is produced,
+download it directly as `.md` or `.json`. Multiple files, including local image attachments,
+are packaged in a ZIP. Missing images do not block text export.
 
 When exporting AI chats as Markdown, use message headings to find content quickly.
 

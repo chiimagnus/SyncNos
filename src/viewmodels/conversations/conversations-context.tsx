@@ -91,7 +91,7 @@ function readLocalStorageValue(key: string): string {
   }
 }
 
-type SelectedExportBuilder = (input: { conversations: Conversation[] }) => Promise<{ zipBlob: Blob; filename: string }>;
+type SelectedExportBuilder = (input: { conversations: Conversation[] }) => Promise<{ blob: Blob; filename: string }>;
 type SelectedExportBuilderLoader = () => Promise<SelectedExportBuilder>;
 
 function writeLocalStorageValue(key: string, value: string | null) {
@@ -1297,24 +1297,28 @@ export function ConversationsProvider({
       setExporting(true);
       try {
         const buildExport = await loadBuildExport();
-        const selectedIdSet = new Set(selectedIds);
-        const selectedConversations = items.filter((conversation) => selectedIdSet.has(conversation.id));
-        const { zipBlob, filename } = await buildExport({ conversations: selectedConversations });
-        downloadBlobFile(zipBlob, filename);
+        const selectedConversations: Conversation[] = [];
+        for (const id of new Set(selectedIds)) {
+          const conversation = await getConversationById(id);
+          if (!conversation || conversation.id !== id) throw new Error(t('exportFailedFallback'));
+          selectedConversations.push(conversation);
+        }
+        const { blob, filename } = await buildExport({ conversations: selectedConversations });
+        downloadBlobFile(blob, filename);
       } catch (e) {
         alert((e as any)?.message ?? String(e ?? t('exportFailedFallback')));
       } finally {
         setExporting(false);
       }
     },
-    [items, selectedIds],
+    [selectedIds],
   );
 
   const exportSelectedMarkdown = useCallback(
     () =>
       exportSelected(async () => {
-        const { buildConversationsMarkdownZipExport } = await import('@services/sync/local/markdown-export');
-        return buildConversationsMarkdownZipExport;
+        const { buildConversationsMarkdownExport } = await import('@services/sync/local/markdown-export');
+        return buildConversationsMarkdownExport;
       }),
     [exportSelected],
   );
@@ -1322,8 +1326,8 @@ export function ConversationsProvider({
   const exportSelectedJson = useCallback(
     () =>
       exportSelected(async () => {
-        const { buildConversationsJsonZipExport } = await import('@services/sync/local/json-export');
-        return buildConversationsJsonZipExport;
+        const { buildConversationsJsonExport } = await import('@services/sync/local/json-export');
+        return buildConversationsJsonExport;
       }),
     [exportSelected],
   );

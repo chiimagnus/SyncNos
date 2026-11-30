@@ -37,11 +37,11 @@ vi.mock('@services/conversations/client/repo', () => ({
 }));
 
 vi.mock('@services/sync/local/markdown-export', () => ({
-  buildConversationsMarkdownZipExport: (...args: any[]) => mocks.buildMarkdown(...args),
+  buildConversationsMarkdownExport: (...args: any[]) => mocks.buildMarkdown(...args),
 }));
 
 vi.mock('@services/sync/local/json-export', () => ({
-  buildConversationsJsonZipExport: (...args: any[]) => mocks.buildJson(...args),
+  buildConversationsJsonExport: (...args: any[]) => mocks.buildJson(...args),
 }));
 
 vi.mock('@services/conversations/external-markdown', () => ({
@@ -235,8 +235,8 @@ describe('ConversationsProvider selected export wiring', () => {
     });
     expect(latestState.selectedIds).toEqual([2]);
 
-    const pending = deferred<{ zipBlob: Blob; filename: string }>();
-    const zipBlob = new Blob(['json-zip'], { type: 'application/zip' });
+    const pending = deferred<{ blob: Blob; filename: string }>();
+    const blob = new Blob(['{}'], { type: 'application/json' });
     mocks.buildJson.mockReturnValue(pending.promise);
     vi.useFakeTimers();
 
@@ -250,15 +250,15 @@ describe('ConversationsProvider selected export wiring', () => {
     expect(mocks.buildMarkdown).not.toHaveBeenCalled();
 
     await act(async () => {
-      pending.resolve({ zipBlob, filename: 'SyncNos-json-test.zip' });
+      pending.resolve({ blob, filename: 'selected.json' });
       await exportPromise;
       await flushMicrotasks();
     });
     expect(latestState.exporting).toBe(false);
-    expect(createObjectURL).toHaveBeenCalledWith(zipBlob);
+    expect(createObjectURL).toHaveBeenCalledWith(blob);
     expect(anchorClick).toHaveBeenCalledTimes(1);
     const clickedAnchor = anchorClick.mock.instances[0] as HTMLAnchorElement;
-    expect(clickedAnchor.download).toBe('SyncNos-json-test.zip');
+    expect(clickedAnchor.download).toBe('selected.json');
     expect(clickedAnchor.href).toBe('blob:export-test');
     expect(revokeObjectURL).not.toHaveBeenCalled();
 
@@ -267,6 +267,32 @@ describe('ConversationsProvider selected export wiring', () => {
       await flushMicrotasks();
     });
     expect(revokeObjectURL).toHaveBeenCalledWith('blob:export-test');
+  });
+
+  it('exports selected IDs outside the current page without dropping them, deduplicates selections and refuses a missing record', async () => {
+    await renderProvider();
+    const blob = new Blob(['zip'], { type: 'application/zip' });
+    mocks.buildMarkdown.mockResolvedValue({ blob, filename: 'selection.zip' });
+    await act(async () => {
+      latestState.replaceSelectedIds([1, 99, 99]);
+      await flushMicrotasks();
+    });
+    await act(async () => {
+      await latestState.exportSelectedMarkdown();
+    });
+    expect(mocks.buildMarkdown).toHaveBeenCalledWith({ conversations: [conversation(1), conversation(99)] });
+    expect(anchorClick.mock.instances[0].download).toBe('selection.zip');
+
+    const alertSpy = vi.fn();
+    Object.defineProperty(globalThis, 'alert', { configurable: true, value: alertSpy });
+    mocks.getConversationById.mockImplementation(async (id: number) => (id === 99 ? null : conversation(id)));
+    await act(async () => {
+      await latestState.exportSelectedJson();
+    });
+    expect(alertSpy).toHaveBeenCalledWith('exportFailedFallback');
+    expect(mocks.buildJson).not.toHaveBeenCalled();
+    expect(anchorClick).toHaveBeenCalledTimes(1);
+    expect(latestState.exporting).toBe(false);
   });
 
   it('restores exporting state and alerts when JSON building fails', async () => {
@@ -300,8 +326,8 @@ describe('ConversationsProvider selected export wiring', () => {
     expect(mocks.buildJson).not.toHaveBeenCalled();
     expect(mocks.buildMarkdown).not.toHaveBeenCalled();
 
-    const markdownBlob = new Blob(['markdown-zip'], { type: 'application/zip' });
-    mocks.buildMarkdown.mockResolvedValue({ zipBlob: markdownBlob, filename: 'SyncNos-md-test.zip' });
+    const markdownBlob = new Blob(['# Title'], { type: 'text/markdown;charset=utf-8' });
+    mocks.buildMarkdown.mockResolvedValue({ blob: markdownBlob, filename: 'selected.md' });
     await act(async () => {
       latestState.toggleSelected(1);
       await flushMicrotasks();
