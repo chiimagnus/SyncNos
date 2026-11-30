@@ -1,3 +1,4 @@
+import type { GithubOutputDirectories } from '@platform/idb/sync-mapping-record';
 import type {
   GithubMarkdownProjection,
   GithubProjectionManagedFile,
@@ -12,6 +13,7 @@ export type GithubSyncPlannerMode = 'incremental' | 'reconcile';
 
 type GithubSyncPlannerMapping = {
   githubRemoteKey?: string;
+  githubOutputDirectories?: GithubOutputDirectories;
   githubProjectionFingerprint?: string;
   githubManagedFiles?: Record<string, GithubProjectionManagedFile>;
 };
@@ -22,6 +24,7 @@ type GithubSyncContinuityDraftFile =
 
 export type GithubSyncContinuityDraft = {
   githubRemoteKey: string;
+  githubOutputDirectories: GithubOutputDirectories;
   githubProjectionFingerprint: string;
   githubManagedFiles: Record<string, GithubSyncContinuityDraftFile>;
 };
@@ -80,6 +83,7 @@ export function planGithubConversationSync(input: {
 
   const nextContinuity: GithubSyncContinuityDraft = {
     githubRemoteKey: remoteKey,
+    githubOutputDirectories: projection.outputDirectories,
     githubProjectionFingerprint: projection.projectionFingerprint,
     githubManagedFiles: current,
   };
@@ -112,7 +116,12 @@ export function planGithubConversationSync(input: {
               ([oldPath, candidate]) =>
                 candidate.kind === 'markdown' &&
                 candidate.contentHash === row.contentHash &&
-                isGithubManagedPathOwnedByConversation(oldPath, 'markdown', input.conversation),
+                isGithubManagedPathOwnedByConversation(
+                  oldPath,
+                  'markdown',
+                  input.conversation,
+                  input.mapping?.githubOutputDirectories,
+                ),
             )
           : undefined;
         if (renamed) {
@@ -132,7 +141,14 @@ export function planGithubConversationSync(input: {
   if (sameTarget) {
     for (const [path, old] of Object.entries(previous)) {
       if (current[path]) continue;
-      if (!isGithubManagedPathOwnedByConversation(path, old.kind, input.conversation)) {
+      if (
+        !isGithubManagedPathOwnedByConversation(
+          path,
+          old.kind,
+          input.conversation,
+          input.mapping?.githubOutputDirectories,
+        )
+      ) {
         warnings.push('github_managed_path_ignored');
         continue;
       }

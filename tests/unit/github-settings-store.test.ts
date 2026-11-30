@@ -88,40 +88,73 @@ describe('github settings store', () => {
     }
   });
 
-  it('uses fixed output folders outside the persisted settings model', async () => {
-    const { GITHUB_OUTPUT_FOLDERS, getGithubSettings } = await import('@services/sync/github/settings-store');
-    expect(GITHUB_OUTPUT_FOLDERS).toEqual({
-      chat: 'AIChats',
-      article: 'WebArticles',
-      video: 'VideosScripts',
-    });
-    await expect(getGithubSettings()).resolves.toEqual({
+  it('uses the existing content directories and same-directory attachments by default', async () => {
+    const { GITHUB_DEFAULTS, getGithubSettings } = await import('@services/sync/github/settings-store');
+    expect(GITHUB_DEFAULTS).toEqual({
       repository: '',
       branch: '',
-      defaults: { repository: '', branch: '' },
+      chatFolder: 'AIChats',
+      articleFolder: 'WebArticles',
+      videoFolder: 'VideosScripts',
+      chatAttachmentFolder: '.',
+      articleAttachmentFolder: '.',
+      videoAttachmentFolder: '.',
     });
+    await expect(getGithubSettings()).resolves.toEqual({ ...GITHUB_DEFAULTS, defaults: GITHUB_DEFAULTS });
   });
 
-  it('persists only normalized repository and branch settings', async () => {
-    const { GITHUB_STORAGE_KEYS, getGithubSettings, saveGithubSettings } =
+  it('persists and normalizes six independent paths and preserves unrelated settings', async () => {
+    const { GITHUB_STORAGE_KEYS, GITHUB_DEFAULTS, getGithubSettings, saveGithubSettings } =
       await import('@services/sync/github/settings-store');
-    const defaults = await getGithubSettings();
-    expect(defaults).toEqual({
-      repository: '',
-      branch: '',
-      defaults: { repository: '', branch: '' },
-    });
-
     const saved = await saveGithubSettings({
       repository: ' chiimagnus / SyncNos-Webclipper ',
       branch: 'feature/github-sync',
+      chatFolder: 'Archive/AI chats',
+      articleFolder: 'Articles//中文/',
+      videoFolder: './Videos',
+      chatAttachmentFolder: 'Shared assets/中文',
+      articleAttachmentFolder: 'Shared assets/中文',
+      videoAttachmentFolder: '',
     });
     expect(saved).toEqual({
       repository: 'chiimagnus/SyncNos-Webclipper',
       branch: 'feature/github-sync',
-      defaults: { repository: '', branch: '' },
+      chatFolder: 'Archive/AI chats',
+      articleFolder: 'Articles/中文',
+      videoFolder: 'Videos',
+      chatAttachmentFolder: 'Shared assets/中文',
+      articleAttachmentFolder: 'Shared assets/中文',
+      videoAttachmentFolder: '.',
+      defaults: GITHUB_DEFAULTS,
     });
     expect(Object.keys(store).sort()).toEqual(Object.values(GITHUB_STORAGE_KEYS).sort());
+    await expect(getGithubSettings()).resolves.toEqual(saved);
+    await expect(saveGithubSettings({ chatFolder: '', chatAttachmentFolder: '.' })).resolves.toMatchObject({
+      ...saved,
+      chatFolder: GITHUB_DEFAULTS.chatFolder,
+      chatAttachmentFolder: '.',
+    });
+  });
+
+  it.each([
+    '/absolute',
+    '../outside',
+    'foo/../../outside',
+    '.git',
+    'x/.GIT/y',
+    '.github/workflows',
+    'foo/../.GITHUB/WORKFLOWS/test',
+    'bad?name',
+    'bad\nname',
+    123,
+  ])('rejects unsafe path %s before persisting any fields', async (invalid) => {
+    const { saveGithubSettings } = await import('@services/sync/github/settings-store');
+    for (const field of ['chatFolder', 'articleAttachmentFolder'] as const) {
+      await expect(saveGithubSettings({ repository: 'owner/repo', [field]: invalid })).rejects.toThrow(
+        'github_settings_invalid:' + field,
+      );
+      expect(store).toEqual({});
+    }
   });
 
   it('fails closed when persisted settings are corrupted', async () => {

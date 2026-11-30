@@ -6,6 +6,7 @@ import { buttonClassName, settingsTextInputClassName } from '@ui/settings/ui';
 import { SettingsFormRow } from './SettingsFormRow';
 import { SettingsSyncSection } from './SettingsSyncSection';
 import { SettingsGroup } from './SettingsGroup';
+import { MarkdownPathSettings } from './MarkdownPathSettings';
 
 export function ObsidianSettingsSection(props: {
   busy: boolean;
@@ -158,63 +159,30 @@ export function ObsidianSettingsSection(props: {
           />
         </SettingsFormRow>
       </SettingsGroup>
-      <SettingsGroup
-        title={t('settingsFolders')}
+      <MarkdownPathSettings
+        busy={busy}
         ariaLabel={t('obsidianPaths')}
         note={t('obsidianAttachmentFolderHelp')}
-      >
-        {[
-          {
-            label: t('aiChatsFolder'),
-            folder: chatFolder,
-            attachmentFolder: chatAttachmentFolder,
-            onChangeFolder: onChangeChatFolder,
-            onChangeAttachment: onChangeChatAttachmentFolder,
-          },
-          {
-            label: t('webClipperFolder'),
-            folder: articleFolder,
-            attachmentFolder: articleAttachmentFolder,
-            onChangeFolder: onChangeArticleFolder,
-            onChangeAttachment: onChangeArticleAttachmentFolder,
-          },
-          {
-            label: t('videoScriptsFolder'),
-            folder: videoFolder,
-            attachmentFolder: videoAttachmentFolder,
-            onChangeFolder: onChangeVideoFolder,
-            onChangeAttachment: onChangeVideoAttachmentFolder,
-          },
-        ].map(({ label, folder, attachmentFolder, onChangeFolder, onChangeAttachment }) => (
-          <div className="settings-path-pair" key={label}>
-            <SettingsFormRow label={label}>
-              <input
-                value={folder}
-                onChange={(e) => onChangeFolder(e.target.value)}
-                onBlur={onSave}
-                onKeyDown={(e) => onEnterToSave(e)}
-                disabled={busy}
-                spellCheck={false}
-                className={settingsTextInputClassName}
-                aria-label={label}
-              />
-            </SettingsFormRow>
-            <SettingsFormRow label={t('obsidianAttachmentFolder')} dependent>
-              <input
-                value={attachmentFolder === '.' ? '' : attachmentFolder}
-                onChange={(e) => onChangeAttachment(e.target.value)}
-                onBlur={onSave}
-                onKeyDown={(e) => onEnterToSave(e)}
-                disabled={busy}
-                spellCheck={false}
-                placeholder={folder}
-                className={settingsTextInputClassName}
-                aria-label={label + ' · ' + t('obsidianAttachmentFolder')}
-              />
-            </SettingsFormRow>
-          </div>
-        ))}
-      </SettingsGroup>
+        paths={{
+          chatFolder,
+          articleFolder,
+          videoFolder,
+          chatAttachmentFolder,
+          articleAttachmentFolder,
+          videoAttachmentFolder,
+        }}
+        onChange={(field, value) =>
+          ({
+            chatFolder: onChangeChatFolder,
+            articleFolder: onChangeArticleFolder,
+            videoFolder: onChangeVideoFolder,
+            chatAttachmentFolder: onChangeChatAttachmentFolder,
+            articleAttachmentFolder: onChangeArticleAttachmentFolder,
+            videoAttachmentFolder: onChangeVideoAttachmentFolder,
+          })[field](value)
+        }
+        onSave={onSave}
+      />
     </SettingsSyncSection>
   );
 }

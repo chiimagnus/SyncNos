@@ -13,6 +13,18 @@ description: Sync SyncNos content as Markdown into a GitHub repository.
 
 If an empty repository is not initialized yet, use **Initialize repository** first.
 
+## Output folders
+
+Like Obsidian, GitHub lets you configure separate note and attachment folders for AI chats, web clips,
+and video transcripts. The default note folders are `AIChats`, `WebArticles`, and `VideosScripts`.
+Leave an attachment folder empty or enter `.` to save images beside the note.
+
+Paths are relative to the repository root and may be nested. For example, use `Notes/AIChats` for notes
+and `SyncNos-Assets` for attachments. Set the same attachment folder for all three content types to share it.
+Image links use relative paths automatically. The next sync of an item migrates its recorded managed files
+within the same repository and branch, including images in the previous `.assets` layout. Local mappings
+advance only after a successful commit; saving settings does not immediately migrate the entire repository.
+
 ## Sync and disconnect
 
 Once connected, run manual sync or enable auto-sync. SyncNos writes Markdown and attachments

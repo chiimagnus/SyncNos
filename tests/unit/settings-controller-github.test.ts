@@ -1,3 +1,5 @@
+import { getGithubPathConfig } from '@services/sync/github/settings-store';
+import { MARKDOWN_PATH_FIELDS } from '@services/sync/shared/markdown-attachment-path';
 import { act, createElement, useEffect } from 'react';
 import ReactDOM from 'react-dom/client';
 import { JSDOM } from 'jsdom';
@@ -119,6 +121,7 @@ function githubSettings(auth: any, repository = 'owner/repo') {
     settings: {
       repository,
       branch: 'main',
+      ...getGithubPathConfig(),
       defaults: {
         repository: '',
         branch: '',
@@ -332,6 +335,9 @@ beforeEach(() => {
             ? String(githubSettingsData.settings.repository || '')
             : String(payload.repository),
         branch: payload.branch == null ? String(githubSettingsData.settings.branch || '') : String(payload.branch),
+        ...Object.fromEntries(
+          MARKDOWN_PATH_FIELDS.filter((field) => payload[field] != null).map((field) => [field, payload[field]]),
+        ),
       };
       githubSettingsData = { ...githubSettingsData, settings: nextSettings };
       return ok({ settings: nextSettings });
@@ -1010,6 +1016,24 @@ describe('Settings controller GitHub Device Flow', () => {
       },
     });
     expect(latestSnapshot?.error).toBeNull();
+  });
+
+  it('persists an individual GitHub path and restores a rejected path draft', async () => {
+    githubSettingsData = githubSettings({ state: 'connected' });
+    githubRepositoryData = readyRepositories();
+    await renderController();
+    act(() => latestSnapshot?.onChangeGithubPath('chatFolder', 'Notes/AI chats'));
+    await flushReact();
+    await invoke(() => latestSnapshot!.onSaveGithubPath('chatFolder'));
+    expect(latestSnapshot?.githubPaths.chatFolder).toBe('Notes/AI chats');
+    expect(githubSettingsData.settings.chatFolder).toBe('Notes/AI chats');
+    act(() => latestSnapshot?.onChangeGithubPath('chatAttachmentFolder', '../outside'));
+    await flushReact();
+    saveSettingsResponse = fail('github_settings_invalid:chatAttachmentFolder', { code: 'github_settings_invalid' });
+    await invoke(() => latestSnapshot!.onSaveGithubPath('chatAttachmentFolder'));
+    expect(latestSnapshot?.githubPaths.chatAttachmentFolder).toBe('.');
+    expect(latestSnapshot?.githubPaths.chatFolder).toBe('Notes/AI chats');
+    expect(latestSnapshot?.error).toBe('github_settings_invalid:chatAttachmentFolder');
   });
 
   it('reverts a rejected branch draft to the persisted target before later target actions can run', async () => {

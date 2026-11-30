@@ -1,8 +1,8 @@
 import { storageGet, storageSet } from '@platform/storage/local';
 import {
-  DEFAULT_OBSIDIAN_ATTACHMENT_FOLDER,
+  DEFAULT_MARKDOWN_ATTACHMENT_FOLDER,
   normalizeAttachmentFolder,
-} from '@services/sync/obsidian/obsidian-attachment-path';
+} from '@services/sync/shared/markdown-attachment-path';
 
 export const OBSIDIAN_STORAGE_KEYS = Object.freeze({
   apiBaseUrl: 'obsidian_api_base_url',
@@ -22,9 +22,9 @@ export const OBSIDIAN_DEFAULTS = Object.freeze({
   chatFolder: 'SyncNos-AIChats',
   articleFolder: 'SyncNos-WebArticles',
   videoFolder: 'SyncNos-Videos',
-  chatAttachmentFolder: DEFAULT_OBSIDIAN_ATTACHMENT_FOLDER,
-  articleAttachmentFolder: DEFAULT_OBSIDIAN_ATTACHMENT_FOLDER,
-  videoAttachmentFolder: DEFAULT_OBSIDIAN_ATTACHMENT_FOLDER,
+  chatAttachmentFolder: DEFAULT_MARKDOWN_ATTACHMENT_FOLDER,
+  articleAttachmentFolder: DEFAULT_MARKDOWN_ATTACHMENT_FOLDER,
+  videoAttachmentFolder: DEFAULT_MARKDOWN_ATTACHMENT_FOLDER,
 });
 
 type SaveSettingsInput = {

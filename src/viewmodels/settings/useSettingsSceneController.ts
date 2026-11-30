@@ -29,6 +29,8 @@ import { storageGet, storageOnChanged, storageSet } from '@services/shared/stora
 import { downloadBlobFile, openOrFocusExtensionAppTab } from '@services/shared/webext';
 import type { Conversation } from '@services/conversations/domain/models';
 import { setSyncProviderEnabled, syncProviderEnabledStorageKey } from '@services/sync/sync-provider-gate';
+import { getGithubPathConfig } from '@services/sync/github/settings-store';
+import type { MarkdownPathConfig, MarkdownPathField } from '@services/sync/shared/markdown-attachment-path';
 import { GITHUB_AUTH_STATE_KEY } from '@services/sync/github/auth/auth-store';
 import {
   NOTION_INTERNAL_AUTH_ERRORS,
@@ -321,6 +323,8 @@ export function useSettingsSceneController(args: UseSettingsSceneControllerArgs)
   const githubDevicePollInFlightRef = useRef<Promise<void> | null>(null);
   const [githubRepository, setGithubRepository] = useState('');
   const [githubBranch, setGithubBranch] = useState('');
+  const [githubPaths, setGithubPaths] = useState<MarkdownPathConfig>(() => getGithubPathConfig());
+  const githubPersistedPathsRef = useRef<MarkdownPathConfig>(getGithubPathConfig());
   const githubPersistedBranchRef = useRef('');
   const [githubVerificationUrl, setGithubVerificationUrl] = useState('');
   const [githubAppUrl, setGithubAppUrl] = useState('');
@@ -623,6 +627,9 @@ export function useSettingsSceneController(args: UseSettingsSceneControllerArgs)
       const settings = value?.settings || {};
       const app = value?.app || {};
       applyGithubTargetSettings(settings);
+      const paths = getGithubPathConfig(settings);
+      githubPersistedPathsRef.current = paths;
+      setGithubPaths(paths);
       setGithubVerificationUrl(String(app.verificationUrl || ''));
       setGithubAppUrl(String(app.appUrl || ''));
       setGithubInstallUrl(String(app.installUrl || ''));
@@ -1405,6 +1412,32 @@ export function useSettingsSceneController(args: UseSettingsSceneControllerArgs)
     }
     setGithubConnectionTest({ status: 'idle' });
   }, [applyGithubTargetSettings, githubBranch, runTask]);
+
+  const onChangeGithubPath = useCallback((field: MarkdownPathField, value: string) => {
+    setGithubPaths((current) => ({ ...current, [field]: value }));
+  }, []);
+
+  const onSaveGithubPath = useCallback(
+    async (field: MarkdownPathField) => {
+      const value = githubPaths[field];
+      if (value === githubPersistedPathsRef.current[field]) return;
+      const saved = await runTask(
+        async () => {
+          const data = unwrap(await send<ApiResponse<any>>(GITHUB_MESSAGE_TYPES.SAVE_SETTINGS, { [field]: value }));
+          const persisted = getGithubPathConfig(data?.settings);
+          githubPersistedPathsRef.current = persisted;
+          setGithubPaths((current) => (current[field] === value ? { ...current, [field]: persisted[field] } : current));
+        },
+        { fallbackMessage: 'github_settings_save_failed' },
+      );
+      if (!saved) {
+        setGithubPaths((current) =>
+          current[field] === value ? { ...current, [field]: githubPersistedPathsRef.current[field] } : current,
+        );
+      }
+    },
+    [githubPaths, runTask],
+  );
 
   const onTestGithubConnection = useCallback(async () => {
     setGithubConnectionTest({ status: 'testing' });
@@ -2360,6 +2393,9 @@ export function useSettingsSceneController(args: UseSettingsSceneControllerArgs)
     githubRepository,
     onChangeGithubRepository,
     githubBranch,
+    githubPaths,
+    onChangeGithubPath,
+    onSaveGithubPath,
     onChangeGithubBranch,
     githubVerificationUrl,
     githubAppUrl,

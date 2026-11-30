@@ -107,6 +107,25 @@ describe('sync mapping persistence record', () => {
     expect(areSyncMappingsBusinessEquivalent(left, { ...right, githubLastSyncedAt: 31 })).toBe(false);
   });
 
+  it('persists GitHub managed directory scope as part of continuity and rejects invalid scope', () => {
+    const scope = { markdown: 'Notes/AI chats', asset: 'Shared assets/图片' };
+    const record = { ...githubState({ path: 'Notes/AI chats/chat.md', syncedAt: 10 }), githubOutputDirectories: scope };
+    expect(readGithubContinuity(record).githubOutputDirectories).toEqual(scope);
+    expect(mergeSyncMappingForImport({}, record).githubOutputDirectories).toEqual(scope);
+    expect(
+      mergeSyncMappingPatch(record, { githubRemoteKey: 'github.com/example/other@main' }).githubOutputDirectories,
+    ).toBeUndefined();
+    expect(
+      readGithubContinuity({ ...record, githubOutputDirectories: { markdown: '../outside', asset: 'Shared assets' } }),
+    ).toEqual({ githubRemoteKey: record.githubRemoteKey });
+    expect(
+      readGithubContinuity({
+        ...record,
+        githubOutputDirectories: { markdown: '.github/workflows', asset: 'Shared assets' },
+      }),
+    ).toEqual({ githubRemoteKey: record.githubRemoteKey });
+  });
+
   it('keeps unknown future provider fields in business equivalence', () => {
     const base = {
       source: 'chatgpt',

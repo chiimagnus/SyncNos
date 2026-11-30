@@ -1,3 +1,5 @@
+import { GITHUB_STORAGE_KEYS, normalizeGithubPath } from '@services/sync/github/settings-store';
+import { MARKDOWN_PATH_FIELDS } from '@services/sync/shared/markdown-attachment-path';
 import { normalizeConversationListRecord } from '@platform/idb/conversation-list-record';
 import { buildCanonicalWebArticleIdentity } from '@services/conversations/domain/article-identity';
 import { mergeSyncMappingForImport } from '@platform/idb/sync-mapping-record';
@@ -6,7 +8,7 @@ import { saveFeishuOAuthConfig } from '@services/sync/feishu/auth/oauth';
 import { FEISHU_OAUTH_TOKEN_KEY, replaceFeishuOAuthToken } from '@services/sync/feishu/auth/token-store';
 import { NOTION_TOKEN_KEY, replaceNotionConnectionToken } from '@services/sync/notion/auth/token-store';
 import { OBSIDIAN_STORAGE_KEYS, saveObsidianSettings } from '@services/sync/obsidian/settings-store';
-import { normalizeAttachmentFolder } from '@services/sync/obsidian/obsidian-attachment-path';
+import { normalizeAttachmentFolder } from '@services/sync/shared/markdown-attachment-path';
 import {
   GITHUB_AUTH_STATE_KEY,
   replaceGithubAuthState,
@@ -369,6 +371,12 @@ export async function importBackupZipMerge(
     const key = OBSIDIAN_STORAGE_KEYS[field];
     if (Object.prototype.hasOwnProperty.call(filteredSettings, key)) {
       filteredSettings[key] = normalizeAttachmentFolder(filteredSettings[key]);
+    }
+  }
+  for (const field of MARKDOWN_PATH_FIELDS) {
+    const key = GITHUB_STORAGE_KEYS[field];
+    if (Object.prototype.hasOwnProperty.call(filteredSettings, key)) {
+      filteredSettings[key] = normalizeGithubPath(field, filteredSettings[key]);
     }
   }
   if (includesSensitiveData) {

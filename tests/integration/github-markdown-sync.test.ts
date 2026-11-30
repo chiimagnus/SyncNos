@@ -923,6 +923,53 @@ describe('GitHub Markdown production-chain integration', () => {
     expect(fakeGithub.hasPath('README.md')).toBe(true);
     assertSecretFree(finalRun);
 
+    const beforeMove = await backgroundStorage.getSyncMappingByConversation(Number(chat.id));
+    const beforeMovePaths = Object.keys(beforeMove?.mapping?.githubManagedFiles ?? {});
+    const beforeMoveCommits = fakeGithub.syncRefUpdates;
+    await saveGithubSettings({ chatFolder: 'README.md/blocked' });
+    const blockedMove = await orchestrator.sync({ conversationIds: [chat.id], mode: 'reconcile' });
+    expect(blockedMove.items[0]).toMatchObject({ status: 'failed', error: 'github_git_path_conflict' });
+    expect(fakeGithub.syncRefUpdates).toBe(beforeMoveCommits);
+    expect((await backgroundStorage.getSyncMappingByConversation(Number(chat.id)))?.mapping).toEqual(
+      beforeMove?.mapping,
+    );
+    expect(beforeMovePaths.every((path) => fakeGithub.hasPath(path))).toBe(true);
+
+    const settingsSaved = await router.dispatch({
+      type: GITHUB_MESSAGE_TYPES.SAVE_SETTINGS,
+      chatFolder: 'Notes/AI chats',
+      articleFolder: 'Notes/Articles',
+      chatAttachmentFolder: 'Shared assets/图片',
+      articleAttachmentFolder: 'Shared assets/图片',
+    });
+    expect(settingsSaved).toMatchObject({
+      ok: true,
+      data: { settings: { chatFolder: 'Notes/AI chats', chatAttachmentFolder: 'Shared assets/图片' } },
+    });
+    expect(fakeGithub.syncRefUpdates).toBe(beforeMoveCommits);
+    const moved = await orchestrator.sync({ conversationIds: [chat.id, article.id], mode: 'reconcile' });
+    expect(moved.items.map((item) => item.status)).toEqual(['synced', 'synced']);
+    expect(fakeGithub.syncRefUpdates).toBe(beforeMoveCommits + 1);
+    const movedChat = (await backgroundStorage.getSyncMappingByConversation(Number(chat.id)))?.mapping;
+    const movedArticle = (await backgroundStorage.getSyncMappingByConversation(Number(article.id)))?.mapping;
+    expect(movedChat?.githubOutputDirectories).toEqual({ markdown: 'Notes/AI chats', asset: 'Shared assets/图片' });
+    expect(movedArticle?.githubOutputDirectories).toEqual({ markdown: 'Notes/Articles', asset: 'Shared assets/图片' });
+    expect(markdownPath(movedChat)).toMatch(/^Notes\/AI chats\//);
+    expect(markdownPath(movedArticle)).toMatch(/^Notes\/Articles\//);
+    const movedAssets = Object.keys(movedChat?.githubManagedFiles ?? {}).filter((path) =>
+      path.startsWith('Shared assets/图片/'),
+    );
+    expect(movedAssets).toHaveLength(1);
+    expect(movedAssets.every((path) => fakeGithub.hasPath(path))).toBe(true);
+    expect(fakeGithub.readText(markdownPath(movedChat))).toContain('../../Shared%20assets/%E5%9B%BE%E7%89%87/');
+    expect(beforeMovePaths.every((path) => !fakeGithub.hasPath(path))).toBe(true);
+    expect(fakeGithub.hasPath(newArticlePath)).toBe(false);
+    expect(fakeGithub.hasPath('README.md')).toBe(true);
+    const repeated = await orchestrator.sync({ conversationIds: [chat.id, article.id], mode: 'incremental' });
+    expect(repeated.transportStatus).toBe('not_needed');
+    expect(repeated.items.map((item) => item.status)).toEqual(['no_changes', 'no_changes']);
+    expect(fakeGithub.syncRefUpdates).toBe(beforeMoveCommits + 1);
+
     const chatBeforeDelete = await backgroundStorage.getSyncMappingByConversation(Number(chat.id));
     const deletedRemotePaths = Object.keys(chatBeforeDelete?.mapping?.githubManagedFiles ?? {});
     expect(deletedRemotePaths.length).toBeGreaterThan(0);

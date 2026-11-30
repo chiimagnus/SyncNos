@@ -1,10 +1,14 @@
+import type { GithubOutputDirectories } from '@platform/idb/sync-mapping-record';
+import { resolveAttachmentTarget, type MarkdownPathConfig } from '@services/sync/shared/markdown-attachment-path';
+import { getGithubPathConfig } from '@services/sync/github/settings-store';
 import type { ArticleCommentDto } from '@services/comments/domain/comment-dto';
 import { buildConversationBasename } from '@services/conversations/domain/file-naming';
 import { getImageCacheAssetsByIds, type ImageCacheAsset } from '@services/conversations/data/image-cache-read';
 import { downloadChatgptImages } from '@services/integrations/chatgpt/api-image-assets';
 import { sha256Hex } from '@services/sync/github/github-content-hash';
 import {
-  githubOutputFolderForConversation,
+  githubPathsForConversation,
+  githubAssetIdentityPrefix,
   isGithubManagedPathOwnedByConversation,
 } from '@services/sync/github/github-managed-path-ownership';
 import { collectOrderedSyncnosAssetIds } from '@services/shared/markdown-asset-refs';
@@ -32,6 +36,7 @@ export type GithubProjectionManagedFile = {
 
 type GithubProjectionContinuity = {
   githubRemoteKey?: string;
+  githubOutputDirectories?: GithubOutputDirectories;
   githubManagedFiles?: Record<string, GithubProjectionManagedFile>;
 };
 
@@ -50,6 +55,7 @@ type GithubProjectionWarning = {
 
 export type GithubMarkdownProjection = {
   markdownPath: string;
+  outputDirectories: GithubOutputDirectories;
   markdownText: string;
   markdownContentHash: string;
   attachments: GithubProjectionAttachment[];
@@ -132,21 +138,12 @@ function findReusableAssetSha(
 ): string | null {
   if (!remoteKey || !continuity || continuity.githubRemoteKey !== remoteKey) return null;
   const entries = managedFileEntries(continuity).filter(([candidatePath]) =>
-    isGithubManagedPathOwnedByConversation(candidatePath, 'asset', conversation),
+    isGithubManagedPathOwnedByConversation(candidatePath, 'asset', conversation, continuity.githubOutputDirectories),
   );
   const exact = entries.find(([candidatePath, row]) => candidatePath === path && row.contentHash === contentHash);
   if (exact) return exact[1].sha.toLowerCase();
   const sameContent = entries.find(([, row]) => row.contentHash === contentHash);
   return sameContent ? sameContent[1].sha.toLowerCase() : null;
-}
-
-function attachmentNamespace(markdownPath: string): { fullPrefix: string; relativePrefix: string } {
-  const slash = markdownPath.lastIndexOf('/');
-  const dir = slash >= 0 ? markdownPath.slice(0, slash) : '';
-  const filename = slash >= 0 ? markdownPath.slice(slash + 1) : markdownPath;
-  const basename = filename.toLowerCase().endsWith('.md') ? filename.slice(0, -3) : filename;
-  const relativePrefix = `${basename}.assets`;
-  return { fullPrefix: dir ? `${dir}/${relativePrefix}` : relativePrefix, relativePrefix };
 }
 
 async function projectionFingerprint(
@@ -166,12 +163,14 @@ export async function buildGithubMarkdownProjection(input: {
   comments?: ArticleCommentDto[];
   remoteKey?: string;
   continuity?: GithubProjectionContinuity;
+  paths?: MarkdownPathConfig;
   imageBatchLoader?: GithubImageBatchLoader;
   blobUploader?: GithubBlobUploader;
 }): Promise<GithubMarkdownProjection> {
   const conversation = input.conversation || {};
-  const folder = githubOutputFolderForConversation(conversation);
+  const { folder, attachmentFolder } = githubPathsForConversation(conversation, getGithubPathConfig(input.paths));
   const markdownPath = `${folder}/${buildConversationBasename(conversation)}.md`;
+  const outputDirectories = { markdown: folder, asset: attachmentFolder === '.' ? folder : attachmentFolder };
   const rawMarkdown = buildFullNoteMarkdown({
     conversation,
     messages: input.messages || [],
@@ -196,7 +195,7 @@ export async function buildGithubMarkdownProjection(input: {
 
   const assetsById = assetIds.length ? await imageBatchLoader({ ids: assetIds, conversationId }) : new Map();
   const remoteKey = String(input.remoteKey || '');
-  const namespace = attachmentNamespace(markdownPath);
+  const assetPrefix = githubAssetIdentityPrefix(conversation);
   const replacementByAssetId = new Map<number, string>();
   const replacementByChatgptFileId = new Map<string, string>();
   const attachmentByPath = new Map<string, GithubProjectionAttachment>();
@@ -210,8 +209,11 @@ export async function buildGithubMarkdownProjection(input: {
     const content = new Uint8Array(await source.blob.arrayBuffer());
     const contentHash = await sha256Hex(content);
     const ext = normalizeImageExt(source);
-    const relativeTarget = `${namespace.relativePrefix}/${contentHash}.${ext}`;
-    const path = `${namespace.fullPrefix}/${contentHash}.${ext}`;
+    const { filePath: path, markdownTarget: relativeTarget } = resolveAttachmentTarget(
+      markdownPath,
+      attachmentFolder,
+      `${assetPrefix}${contentHash}.${ext}`,
+    );
     const duplicate = attachmentByPath.get(path);
     if (duplicate) return { target: duplicate.relativeTarget, uploadFailed: false };
 
@@ -290,6 +292,7 @@ export async function buildGithubMarkdownProjection(input: {
   const markdownContentHash = await sha256Hex(markdownText);
   return {
     markdownPath,
+    outputDirectories,
     markdownText,
     markdownContentHash,
     attachments,

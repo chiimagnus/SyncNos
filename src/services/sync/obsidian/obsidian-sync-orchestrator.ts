@@ -11,7 +11,7 @@ import {
   buildStableNotePath as buildDefaultStableNotePath,
   resolveExistingNotePath as resolveDefaultExistingNotePath,
 } from '@services/sync/obsidian/obsidian-note-path.ts';
-import { resolveAttachmentTarget } from '@services/sync/obsidian/obsidian-attachment-path';
+import { resolveAttachmentTarget } from '@services/sync/shared/markdown-attachment-path';
 import {
   buildSyncnosObject as buildDefaultSyncnosObject,
   readSyncnosObject as readDefaultSyncnosObject,

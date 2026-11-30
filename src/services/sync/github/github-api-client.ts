@@ -205,6 +205,7 @@ export function createGithubApiClient({
     try {
       const response = await fetchImpl(`${GITHUB_APP_CONFIG.apiBaseUrl}${requestPath}`, {
         method,
+        cache: 'no-store',
         headers: {
           Accept: 'application/vnd.github+json',
           Authorization: `Bearer ${accessToken}`,

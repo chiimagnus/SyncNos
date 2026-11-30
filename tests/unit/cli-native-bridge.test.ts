@@ -995,6 +995,12 @@ describe('CLI Native Messaging bridge', () => {
               },
               error: null,
             };
+          case GITHUB_MESSAGE_TYPES.SAVE_SETTINGS:
+            return {
+              ok: true,
+              data: { settings: { chatAttachmentFolder: message.chatAttachmentFolder } },
+              error: null,
+            };
           case NOTION_MESSAGE_TYPES.SYNC_CONVERSATIONS:
             return { ok: true, data: { started: true, provider: 'notion', jobId: 'job-1' }, error: null };
           case NOTION_MESSAGE_TYPES.GET_SYNC_JOB_STATUS:
@@ -1046,6 +1052,15 @@ describe('CLI Native Messaging bridge', () => {
       ok: true,
       data: { state: 'pending', userCode: 'ABCD-EFGH' },
     });
+
+    expect(await emit('github-path', 'github.config.set', { chatAttachmentFolder: 'Shared assets' })).toMatchObject({
+      ok: true,
+      data: { chatAttachmentFolder: 'Shared assets' },
+    });
+    expect(router.dispatch).toHaveBeenCalledWith(
+      { type: GITHUB_MESSAGE_TYPES.SAVE_SETTINGS, chatAttachmentFolder: 'Shared assets' },
+      null,
+    );
 
     expect(await emit('sync-start', 'sync.start', { provider: 'notion', conversationIds: [7, 9] })).toMatchObject({
       ok: true,

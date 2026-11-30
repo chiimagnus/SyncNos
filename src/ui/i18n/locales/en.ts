@@ -269,6 +269,8 @@ export const en = {
   reset: 'Reset',
   status: 'Status',
   note: 'Note',
+  githubPaths: 'GitHub Paths',
+  githubAttachmentFolderHelp: 'Paths are relative to the GitHub repository root. Use the same attachment path to share a folder. Empty or . means beside each note.',
   obsidianPaths: 'Obsidian Paths',
   aiChatsFolder: 'AI Chats Folder',
   webClipperFolder: 'Web Clipper Folder',

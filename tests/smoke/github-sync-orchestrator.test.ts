@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { GITHUB_DEFAULTS } from '@services/sync/github/settings-store';
 
 import type { GithubCleanupOutboxRecord } from '@platform/idb/github-cleanup-outbox-record';
 import { buildConversationBasename } from '@services/conversations/domain/file-naming';
@@ -9,14 +10,7 @@ import type { GithubOrchestratorServices } from '@services/sync/github/github-or
 import { createGithubSyncOrchestrator } from '@services/sync/github/github-sync-orchestrator';
 import type { SyncJobSnapshot } from '@services/sync/models';
 
-const settings = {
-  repository: 'owner/repo',
-  branch: 'main',
-  defaults: {
-    repository: '',
-    branch: '',
-  },
-} as const;
+const settings = { ...GITHUB_DEFAULTS, repository: 'owner/repo', branch: 'main', defaults: GITHUB_DEFAULTS } as const;
 
 const preflight = {
   repository: 'owner/repo',
@@ -786,7 +780,7 @@ describe('github sync orchestrator cleanup outbox', () => {
   it('merges cleanup into the conversation branch transaction and lets current writes override stale deletes', async () => {
     const current = chat(1);
     const messages = [message('current body')];
-    const projection = await buildGithubMarkdownProjection({ conversation: current, messages, folders: settings });
+    const projection = await buildGithubMarkdownProjection({ conversation: current, messages, paths: settings });
     let committedOperations: readonly any[] = [];
     const { services, commit } = fakeServices({
       rows: { 1: { conversation: current } },
@@ -1335,7 +1329,7 @@ describe('github sync orchestrator transport acknowledgement', () => {
   it('repairs staged continuity when transport proves the desired tree is already current', async () => {
     const current = chat(1);
     const messages = [message('new body')];
-    const projected = await buildGithubMarkdownProjection({ conversation: current, messages, folders: settings });
+    const projected = await buildGithubMarkdownProjection({ conversation: current, messages, paths: settings });
     const mapping = {
       githubRemoteKey: preflight.remoteKey,
       githubProjectionFingerprint: '0'.repeat(64),
@@ -1370,7 +1364,7 @@ describe('github sync orchestrator transport acknowledgement', () => {
     const noOpProjection = await buildGithubMarkdownProjection({
       conversation: noOpConversation,
       messages: noOpMessages,
-      folders: settings,
+      paths: settings,
     });
     const noOpMapping = {
       githubRemoteKey: preflight.remoteKey,
@@ -1449,6 +1443,7 @@ describe('github sync orchestrator atomic cross-layer contracts', () => {
         calls.push({ method: 'GET', path });
         if (path.endsWith('/git/ref/heads/main')) return { object: { type: 'commit', sha: HEAD } } as T;
         if (path.endsWith(`/git/commits/${HEAD}`)) return { tree: { sha: BASE } } as T;
+        if (path.endsWith(`/git/trees/${BASE}`)) return { truncated: false, tree: [] } as T;
         throw new Error(`unexpected:${path}`);
       },
       async post<T>(path: string, body?: unknown): Promise<T> {
@@ -1505,7 +1500,7 @@ describe('github sync orchestrator atomic cross-layer contracts', () => {
   it('does not enter Git transport at all when every row is a local no-op', async () => {
     const current = chat(1);
     const messages = [message('same body')];
-    const p = await buildGithubMarkdownProjection({ conversation: current, messages, folders: settings });
+    const p = await buildGithubMarkdownProjection({ conversation: current, messages, paths: settings });
     const mapping = {
       githubRemoteKey: preflight.remoteKey,
       githubProjectionFingerprint: p.projectionFingerprint,
@@ -1527,7 +1522,7 @@ describe('github sync orchestrator atomic cross-layer contracts', () => {
   it('authoritative reconcile restores remote drift and remains commit-free when the tree is already authoritative', async () => {
     const current = chat(1);
     const messages = [message('same body')];
-    const p = await buildGithubMarkdownProjection({ conversation: current, messages, folders: settings });
+    const p = await buildGithubMarkdownProjection({ conversation: current, messages, paths: settings });
     const mapping = {
       githubRemoteKey: preflight.remoteKey,
       githubProjectionFingerprint: p.projectionFingerprint,
@@ -1575,7 +1570,7 @@ describe('github sync orchestrator atomic cross-layer contracts', () => {
     const oldProjection = await buildGithubMarkdownProjection({
       conversation: oldConversation,
       messages,
-      folders: settings,
+      paths: settings,
     });
     const mapping = {
       githubRemoteKey: preflight.remoteKey,
@@ -1664,7 +1659,7 @@ describe('github sync orchestrator atomic cross-layer contracts', () => {
   it('self-heals continuity on the next run when ref update succeeded remotely but returned outcome-unknown', async () => {
     const current = chat(1);
     const messages = [message('authoritative body')];
-    const projection = await buildGithubMarkdownProjection({ conversation: current, messages, folders: settings });
+    const projection = await buildGithubMarkdownProjection({ conversation: current, messages, paths: settings });
     const mapping = {
       githubRemoteKey: preflight.remoteKey,
       githubProjectionFingerprint: '0'.repeat(64),
@@ -1685,6 +1680,8 @@ describe('github sync orchestrator atomic cross-layer contracts', () => {
         if (path.endsWith('/git/ref/heads/main')) return { object: { type: 'commit', sha: head } } as T;
         if (path.endsWith(`/git/commits/${HEAD_1}`)) return { tree: { sha: BASE_1 } } as T;
         if (path.endsWith(`/git/commits/${COMMIT}`)) return { tree: { sha: NEW_TREE } } as T;
+        if (path.endsWith(`/git/trees/${BASE_1}`) || path.endsWith(`/git/trees/${NEW_TREE}`))
+          return { truncated: false, tree: [] } as T;
         throw new Error(`unexpected:${path}`);
       },
       async post<T>(path: string, _body?: any): Promise<T> {

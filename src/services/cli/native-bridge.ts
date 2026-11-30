@@ -1,3 +1,4 @@
+import { MARKDOWN_PATH_FIELDS } from '@services/sync/shared/markdown-attachment-path';
 import contract from '@services/protocols/cli-rpc-contract.json';
 import { createExtensionFileTransferController } from '@services/cli/file-transfer';
 import {
@@ -513,8 +514,9 @@ export function startCliNativeBridge(router: Router, deps: BridgeDeps = DEFAULT_
     }
     if (method === 'github.config.set') {
       const message: Record<string, unknown> = { type: GITHUB_MESSAGE_TYPES.SAVE_SETTINGS };
-      if (Object.prototype.hasOwnProperty.call(params, 'repository')) message.repository = params.repository;
-      if (Object.prototype.hasOwnProperty.call(params, 'branch')) message.branch = params.branch;
+      for (const key of ['repository', 'branch', ...MARKDOWN_PATH_FIELDS]) {
+        if (Object.prototype.hasOwnProperty.call(params, key)) message[key] = params[key];
+      }
       postBackgroundResult(await router.dispatch(message, null), (data) => data?.settings ?? {});
       return;
     }

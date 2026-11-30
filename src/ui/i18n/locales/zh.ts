@@ -266,6 +266,8 @@ export const zh: { [K in TranslationKey]: string } = {
   reset: '重置',
   status: '状态',
   note: '备注',
+  githubPaths: 'GitHub 路径',
+  githubAttachmentFolderHelp: '路径相对于 GitHub 仓库根目录；各类填写同一目录即可共用。留空或 . 表示与对应笔记同目录。',
   obsidianPaths: 'Obsidian 路径',
   aiChatsFolder: 'AI 对话文件夹',
   webClipperFolder: '网页剪藏文件夹',

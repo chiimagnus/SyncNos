@@ -19,6 +19,7 @@ const FEISHU_CONTINUITY_FIELDS = ['feishuDocId', 'feishuLastContentHash', 'feish
 const GITHUB_CONTINUITY_FIELDS = [
   'githubRemoteKey',
   'githubManagedFiles',
+  'githubOutputDirectories',
   'githubProjectionFingerprint',
   'githubLastSyncedAt',
 ] as const;
@@ -130,6 +131,16 @@ function normalizeGithubManagedFiles(value: unknown): SyncMappingRecord {
   return normalized;
 }
 
+export type GithubOutputDirectories = { markdown: string; asset: string };
+
+export function normalizeGithubOutputDirectories(value: unknown): GithubOutputDirectories | null {
+  if (!isRecord(value)) return null;
+  const { markdown, asset } = value;
+  const valid = (path: unknown): path is string =>
+    isSafeRelativeGitPath(path) && !path.split('/').some((segment) => segment.toLowerCase() === '.git');
+  return valid(markdown) && valid(asset) ? { markdown, asset } : null;
+}
+
 export function readGithubContinuity(source: unknown): SyncMappingRecord {
   const record = asRecord(source);
   const remoteKey = normalizeGithubRemoteKey(record.githubRemoteKey);
@@ -138,6 +149,10 @@ export function readGithubContinuity(source: unknown): SyncMappingRecord {
   if (Object.prototype.hasOwnProperty.call(record, 'githubManagedFiles')) {
     normalized.githubManagedFiles = normalizeGithubManagedFiles(record.githubManagedFiles);
   }
+  const directories = normalizeGithubOutputDirectories(record.githubOutputDirectories);
+  if (Object.prototype.hasOwnProperty.call(record, 'githubOutputDirectories') && !directories)
+    return { githubRemoteKey: remoteKey };
+  if (directories) normalized.githubOutputDirectories = directories;
   const fingerprint = record.githubProjectionFingerprint;
   if (typeof fingerprint === 'string' && /^[0-9a-f]{64}$/.test(fingerprint)) {
     normalized.githubProjectionFingerprint = fingerprint;

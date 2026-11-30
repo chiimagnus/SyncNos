@@ -167,6 +167,9 @@ export function SettingsScene(props: SettingsSceneProps) {
     githubRepository,
     onChangeGithubRepository,
     githubBranch,
+    githubPaths,
+    onChangeGithubPath,
+    onSaveGithubPath,
     onChangeGithubBranch,
     githubVerificationUrl,
     githubAppUrl,
@@ -416,6 +419,11 @@ export function SettingsScene(props: SettingsSceneProps) {
           targetUnavailable={githubTargetUnavailable}
           repository={githubRepository}
           branch={githubBranch}
+          paths={githubPaths}
+          onChangePath={onChangeGithubPath}
+          onSavePath={(field) => {
+            void onSaveGithubPath(field);
+          }}
           verificationUrl={githubVerificationUrl}
           appUrl={githubAppUrl}
           installUrl={githubInstallUrl}
