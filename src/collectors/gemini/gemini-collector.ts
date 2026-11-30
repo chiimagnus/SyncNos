@@ -3,6 +3,8 @@ import type { CollectorEnv } from '@collectors/collector-env.ts';
 import {
   appendImageMarkdown,
   extractImageUrlsFromElement,
+  extractBlobImageUrlsFromElement,
+  readDomBlobImage,
   firstUserMessageTitle,
   inEditMode as inEditModeUtil,
   renderedElementText,
@@ -769,103 +771,18 @@ export function createGeminiCollectorDef(env: CollectorEnv): CollectorDefinition
     };
   }
 
-  function isBlobUrl(url: unknown): boolean {
-    const text = String(url || '').trim();
-    return /^blob:/i.test(text);
-  }
-
-  function pickBlobUrlFromImg(img: any): string {
-    if (!img) return '';
-    const current = img.currentSrc ? String(img.currentSrc).trim() : '';
-    if (isBlobUrl(current)) return current;
-    const src = img.src ? String(img.src).trim() : img.getAttribute ? String(img.getAttribute('src') || '').trim() : '';
-    if (isBlobUrl(src)) return src;
-    const srcset = img.getAttribute ? String(img.getAttribute('srcset') || '').trim() : '';
-    if (srcset) {
-      const items = srcset
-        .split(',')
-        .map((s: any) => String(s || '').trim())
-        .filter(Boolean);
-      for (const item of items) {
-        const url = item.split(/\s+/)[0] ? String(item.split(/\s+/)[0]).trim() : '';
-        if (isBlobUrl(url)) return url;
-      }
-    }
-    return '';
-  }
-
-  function extractBlobImageUrlsFromElement(element: ParentNode | null): string[] {
-    if (!element || typeof (element as any).querySelectorAll !== 'function') return [];
-    const images = Array.from((element as any).querySelectorAll('img'));
-    const seen = new Set<string>();
-    const output: string[] = [];
-    for (const image of images) {
-      const url = pickBlobUrlFromImg(image);
-      if (!url || seen.has(url)) continue;
-      seen.add(url);
-      output.push(url);
-    }
-    return output;
-  }
-
-  async function blobToDataUrl(blob: any): Promise<string> {
-    const FileReaderCtor: any = (env.window as any)?.FileReader || (globalThis as any).FileReader;
-    if (!FileReaderCtor) throw new Error('FileReader not available');
-    return await new Promise((resolve, reject) => {
-      try {
-        const reader = new FileReaderCtor();
-        reader.onerror = () => reject(reader.error || new Error('FileReader error'));
-        reader.onload = () => resolve(String(reader.result || ''));
-        reader.readAsDataURL(blob);
-      } catch (error) {
-        reject(error);
-      }
-    });
-  }
-
   async function inlineBlobImageUrl(blobUrl: string, ctx: InlineImageContext): Promise<string | null> {
     const cached = ctx.blobUrlCache.get(blobUrl);
-    if (cached && cached.dataUrl) return cached.dataUrl;
-
-    const fetchFn: any = (env.window as any)?.fetch || (globalThis as any).fetch;
-    if (typeof fetchFn !== 'function') {
-      ctx.warningFlags.add('inline_images_fetch_unavailable');
+    if (cached) return cached.dataUrl;
+    const result = await readDomBlobImage(env.window, blobUrl);
+    if (!result.ok) {
+      ctx.warningFlags.add(result.warning);
       return null;
     }
-
-    try {
-      const response = await fetchFn(blobUrl);
-      if (!response || response.ok === false) {
-        ctx.warningFlags.add('inline_images_fetch_failed');
-        return null;
-      }
-
-      const blob = await response.blob();
-      const size = Number(blob?.size || 0);
-      const type = String(blob?.type || '');
-      if (!type || !/^image\//i.test(type)) {
-        ctx.warningFlags.add('inline_images_non_image_blob');
-        return null;
-      }
-      if (size <= 0) {
-        ctx.warningFlags.add('inline_images_empty_blob');
-        return null;
-      }
-
-      const dataUrl = await blobToDataUrl(blob);
-      if (!dataUrl || !/^data:image\//i.test(dataUrl)) {
-        ctx.warningFlags.add('inline_images_encode_failed');
-        return null;
-      }
-
-      ctx.blobUrlCache.set(blobUrl, { dataUrl, bytes: size });
-      ctx.inlinedCount += 1;
-      ctx.inlinedBytes += size;
-      return dataUrl;
-    } catch (_e) {
-      ctx.warningFlags.add('inline_images_fetch_failed');
-      return null;
-    }
+    ctx.blobUrlCache.set(blobUrl, { dataUrl: result.dataUrl, bytes: result.bytes });
+    ctx.inlinedCount += 1;
+    ctx.inlinedBytes += result.bytes;
+    return result.dataUrl;
   }
 
   async function extractImageUrlsIncludingBlobImages(

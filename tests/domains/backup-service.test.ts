@@ -1,3 +1,4 @@
+import { CHATGPT_DOM_HISTORY_VERSION } from '@services/conversations/domain/models';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { IDBKeyRange, indexedDB } from 'fake-indexeddb';
@@ -741,7 +742,7 @@ describe('backup service', () => {
         domHistoryVerified: true,
       },
     );
-    expect((await getConversationById(id))?.chatgptDomHistoryVerified).toBe(true);
+    expect((await getConversationById(id))?.chatgptDomHistoryVerified).toBe(CHATGPT_DOM_HISTORY_VERSION);
     const exported = await exportBackupZip();
     const entries = await extractZipEntries(exported.blob);
     const manifest = JSON.parse(new TextDecoder().decode(entries.get('manifest.json')!));

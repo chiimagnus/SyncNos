@@ -1,6 +1,5 @@
 import { JSDOM } from 'jsdom';
 import { describe, expect, it, vi } from 'vitest';
-import { buildChatgptGeneratedImageMessageKey } from '@services/shared/chatgpt-image-identity';
 import { hasCacheableChatImageReference } from '@services/conversations/data/image-inline';
 import { resolveCaptureIntegrity } from '@services/shared/capture-integrity';
 import { resolveScrollRoot } from '@collectors/virtualized-chat/virtualized-chat-sweep';
@@ -454,6 +453,107 @@ async function capturePrepared(def: any, options: any = {}) {
 }
 
 describe('chatgpt current DOM', () => {
+  const localPng = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=';
+
+  it.each(['grouped', 'independent'])('captures original uploaded Blob bytes in a %s user message', async (layout) => {
+    const dom = layout === 'grouped' ? current2026Dom() : articleTurnDom();
+    const user = dom.window.document.querySelector(
+      '[data-chatgpt-search-unit-key$=":user"], [data-message-author-role="user"]',
+    )!;
+    user.insertAdjacentHTML(
+      'afterbegin',
+      `
+      <div class="attachments">
+        <button aria-label="用户附件"><img alt="用户附件" src="blob:https://chatgpt.com/upload-original"></button>
+        <img hidden src="blob:https://chatgpt.com/hidden">
+        <img data-markdown-copy="exclude" src="blob:https://chatgpt.com/control">
+      </div>
+    `,
+    );
+    const fetch = vi.fn(async (url: string) => {
+      expect(url).toBe('blob:https://chatgpt.com/upload-original');
+      return {
+        ok: true,
+        blob: async () => new dom.window.Blob([Buffer.from(localPng, 'base64')], { type: 'image/png' }),
+      };
+    });
+    (dom.window as any).fetch = fetch;
+    const snap = await capturePrepared(currentDef(dom));
+    expect(snap.messages[0].role).toBe('user');
+    expect(snap.messages[0].contentMarkdown).toContain(`![](data:image/png;base64,${localPng})`);
+    expect(snap.messages[0].contentMarkdown).not.toContain('blob:');
+    expect(snap.messages[0].captureMergePolicy).toBe('preserve-existing-content-with-images');
+    expect(snap.messages[1].contentMarkdown).not.toContain(localPng);
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('captures image-only messages, mixed data and Blob sources, and responsive Blob sources', async () => {
+    const dom = current2026Dom({ userText: '' });
+    const user = dom.window.document.querySelector('[data-chatgpt-search-unit-key$=":user"]')!;
+    user.insertAdjacentHTML(
+      'afterbegin',
+      `
+      <img src="data:image/png;base64,${localPng}">
+      <img srcset="blob:https://chatgpt.com/small 1x, blob:https://chatgpt.com/full 2x">
+      <img src="blob:https://chatgpt.com/full">
+      <img src="https://example.com/remote.png">
+    `,
+    );
+    const fetch = vi.fn(async (url: string) => {
+      expect(url).toBe('blob:https://chatgpt.com/full');
+      return { ok: true, blob: async () => new dom.window.Blob([Buffer.from('second image')], { type: 'image/png' }) };
+    });
+    (dom.window as any).fetch = fetch;
+    const snap = await capturePrepared(currentDef(dom));
+    expect(snap.messages[0].contentMarkdown).toBe(
+      [
+        `![](data:image/png;base64,${localPng})`,
+        `![](data:image/png;base64,${Buffer.from('second image').toString('base64')})`,
+        '![](https://example.com/remote.png)',
+      ].join('\n'),
+    );
+    expect(fetch).toHaveBeenCalledOnce();
+  });
+
+  it('preserves readable text, reports failed image reads, and retries unchanged Blob identities', async () => {
+    const dom = current2026Dom();
+    dom.window.document
+      .querySelector('[data-chatgpt-search-unit-key$=":user"]')!
+      .insertAdjacentHTML('afterbegin', '<img src="blob:https://chatgpt.com/retry">');
+    const fetch = vi.fn(async () => ({ ok: false }));
+    (dom.window as any).fetch = fetch;
+    const def = currentDef(dom);
+    const prepared = await prepare(def);
+    expect(prepared.reasons).toContain('inline_images_incomplete');
+    expect(prepared.records[0].payload.contentMarkdown).toBe('Current 2026 question');
+    expect(prepared.records[0].payload.contentMarkdown).not.toContain('blob:');
+    fetch.mockImplementation(
+      async () =>
+        ({
+          ok: true,
+          blob: async () => new dom.window.Blob([Buffer.from(localPng, 'base64')], { type: 'image/png' }),
+        }) as any,
+    );
+    const snap = await def.collector.capture({ manual: true, preparedCapture: prepared });
+    expect(snap.messages[0].contentMarkdown).toContain(localPng);
+    expect(snap.captureMeta.completeness).toBe('partial');
+    expect(snap.domHistoryVerified).toBe(false);
+  });
+
+  it('does not attach Blob images in assistant tool chrome to the final answer', async () => {
+    const dom = current2026Dom({
+      assistantBlocks: `
+      <div data-markdown-text-style="assistant-message" data-markdown-text-tone="primary"><p>Final answer.</p></div>
+      <div data-markdown-text-style="assistant-message" data-markdown-text-tone="tertiary"><img src="blob:https://chatgpt.com/tool"></div>
+    `,
+    });
+    const fetch = vi.fn();
+    (dom.window as any).fetch = fetch;
+    const snap = await capturePrepared(currentDef(dom));
+    expect(snap.messages[1].contentMarkdown).toBe('Final answer.');
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
   it('scans upward to the saved key without restoring the initial scroll position', async () => {
     const test = simulatedVirtualHistory(200);
     const def = currentDef(test.dom);
@@ -1751,21 +1851,20 @@ A --> B</code></pre>
     expect(markdown).toContain('A --> B');
   });
 
-  it('uses protected generated-image identity instead of transient message ids', async () => {
+  it('uses the independent selection message id for generated images', async () => {
     const fileId = 'file_shared_generated_1';
     const imageUrl = `https://chatgpt.com/backend-api/estuary/content?id=${fileId}&ts=1&sig=temporary`;
-    const expectedKey = buildChatgptGeneratedImageMessageKey([fileId]);
     const dom = currentDom({
-      assistantId: 'transient-assistant-id',
+      assistantId: 'generated-result-id',
       assistantContent: `
-        <div data-chatgpt-selection-message-id="transient-assistant-id">
+        <div data-chatgpt-selection-message-id="generated-result-id">
           <div data-markdown-text-style="assistant-message"><img src="${imageUrl}" alt="generated cube" /></div>
         </div>
       `,
     });
     const snapshot = (await capturePrepared(currentDef(dom))) as any;
-    expect(snapshot.messages[1].messageKey).toBe(expectedKey);
-    expect(expectedKey).not.toContain(fileId);
+    expect(snapshot.messages[1].messageKey).toBe('generated-result-id');
+    expect(snapshot.messages[1].contentMarkdown).toContain(fileId);
   });
 
   it('keeps Deep Research as a stable placeholder for later hydration', async () => {
@@ -2054,6 +2153,53 @@ A --> B</code></pre>
     expect(snapshot?.captureMeta.completeness).toBe('partial');
     expect(def.collector.__test.manualAdapter.readBoundaryState('top')).toBe('unverified');
   });
+
+  it('preserves independent assistant selections that refer to the same generated image', async () => {
+    const url = 'https://chatgpt.com/backend-api/estuary/content?id=file_reused&sig=temporary';
+    const response = (
+      id: string,
+      body: string,
+    ) => `<div data-response-body><div data-chatgpt-selection-message-id="${id}">
+      <div data-markdown-text-style="assistant-message" data-markdown-text-tone="primary"><p>${body}</p><img src="${url}"></div>
+    </div></div>`;
+    const dom = setupChatgptDom(
+      `<div data-turn-key="u"><div data-content-search-turn-key="fallback-turn-0">
+      <div data-chatgpt-search-unit-key="u:0:user" data-chatgpt-search-message-ids="u"><div data-user-message-bubble><div class="whitespace-pre-wrap">Compare</div></div></div>
+      ${response('a1', 'First')}${response('a2', 'Second')}
+    </div></div>`,
+      'https://chatgpt.com/c/image-reuse',
+    );
+    dom.window.scrollTo = vi.fn();
+    const snapshot = await capturePrepared(currentDef(dom));
+    expect(snapshot?.messages.map((m: any) => m.messageKey)).toEqual(['u', 'a1', 'a2']);
+    expect(snapshot?.messages[1].contentMarkdown).toContain('First');
+    expect(snapshot?.messages[2].contentMarkdown).toContain('Second');
+    expect(snapshot?.messages.slice(1).every((m: any) => m.contentMarkdown.includes('file_reused'))).toBe(true);
+  });
+
+  it.each([true, false])(
+    'splits a grouped search unit by real selection IDs (all selections present: %s)',
+    async (all) => {
+      const response = (id: string, text: string) =>
+        `<div data-response-body><div data-chatgpt-selection-message-id="${id}"><div data-markdown-text-style="assistant-message" data-markdown-text-tone="primary"><p>${text}</p><img src="https://chatgpt.com/backend-api/estuary/content?id=file_reused"></div></div></div>`;
+      const dom = currentDom({
+        assistantIds: 'a1 a2 a1',
+        assistantContent: response('a1', 'First') + (all ? response('a2', 'Second') : ''),
+      });
+      const snapshot = await capturePrepared(currentDef(dom));
+      expect(snapshot?.messages.map((item: any) => item.messageKey)).toEqual([
+        'user-message-1',
+        'a1',
+        ...(all ? ['a2'] : []),
+      ]);
+      expect(snapshot?.messages[1]?.contentMarkdown).toContain('First');
+      if (all) expect(snapshot?.messages[2]?.contentMarkdown).toContain('Second');
+      else {
+        expect(snapshot?.captureMeta.completeness).toBe('partial');
+        expect(snapshot?.captureMeta.reasons).toContain('unstable_identity');
+      }
+    },
+  );
 
   it('captures a DIL-only assistant turn without an assistant unit or selection marker', async () => {
     const dom = setupChatgptDom(

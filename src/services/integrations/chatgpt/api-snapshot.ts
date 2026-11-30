@@ -1,20 +1,13 @@
 import { structuredRichUiMarkdown } from '@services/integrations/chatgpt/rich-ui-data';
 import { composeThinkingMarkdown } from '@services/shared/thinking-block';
 import { normalizeDilMarkdown } from '@services/shared/dil-markdown';
-import {
-  buildChatgptFileCacheKey,
-  buildChatgptGeneratedImageMessageKey,
-  chatgptFileIdFromAssetPointer,
-} from '@services/shared/chatgpt-image-identity';
-
-type ChatgptApiCurrentTurnState = 'finalized' | 'open' | 'unknown';
+import { buildChatgptFileCacheKey, chatgptFileIdFromAssetPointer } from '@services/shared/chatgpt-image-identity';
 
 export type ChatgptApiSnapshotResult = { snapshot: any };
 
-type PendingImage = {
+type MessageImage = {
   fileId: string;
   alt: string;
-  turnId: string;
 };
 
 type PendingAuxiliary = {
@@ -25,7 +18,7 @@ type PendingAuxiliary = {
 const SCHEMA_DRIFT_REASON = 'chatgpt_api_schema_drift_partial';
 const UNOWNED_AUXILIARY_REASON = 'chatgpt_api_unowned_auxiliary_omitted';
 const UNFINISHED_TURN_REASON = 'chatgpt_api_unfinished_turn_partial';
-export const CHATGPT_API_PROVISIONAL_TURN_KEY_PREFIX = 'chatgpt-turn:';
+const CHATGPT_API_AUXILIARY_KEY_PREFIX = 'chatgpt-turn:';
 type SchemaDriftReporter = () => void;
 
 function apiSnapshotError(code: string): Error & { code: string } {
@@ -480,7 +473,7 @@ function renderNonImageAttachments(message: any, onSchemaDrift: SchemaDriftRepor
 
 function hasUnsupportedAttachmentMetadata(
   message: any,
-  images: PendingImage[],
+  images: MessageImage[],
   onSchemaDrift: SchemaDriftReporter,
 ): boolean {
   const attachments = currentAttachments(message, onSchemaDrift);
@@ -496,10 +489,9 @@ function hasUnsupportedAttachmentMetadata(
   });
 }
 
-function collectMessageImages(message: any, onSchemaDrift: SchemaDriftReporter): PendingImage[] {
-  const turnId = messageTurnId(message);
+function collectMessageImages(message: any, onSchemaDrift: SchemaDriftReporter): MessageImage[] {
   const parts = currentParts(message, onSchemaDrift);
-  const assets: PendingImage[] = [];
+  const assets: MessageImage[] = [];
   for (const part of parts) {
     if (!isImagePart(part)) continue;
     const fileId = chatgptFileIdFromAssetPointer(part.asset_pointer);
@@ -511,7 +503,6 @@ function collectMessageImages(message: any, onSchemaDrift: SchemaDriftReporter):
     assets.push({
       fileId,
       alt: imageAlt(message, attachment),
-      turnId,
     });
   }
   return assets;
@@ -535,36 +526,15 @@ function currentPageMessages(raw: unknown, currentNode: unknown): any[] {
   return raw;
 }
 
-function currentTurnInfo(branch: any[]): {
-  state: ChatgptApiCurrentTurnState;
-  turnId: string;
-} {
-  let executionTurnId = '';
-  for (let index = branch.length - 1; index >= 0; index -= 1) {
-    const message = branch[index];
-    if (!message || isHidden(message) || contentType(message) === 'model_editable_context') continue;
-    const role = messageRole(message);
-    if (role === 'system' || role === 'developer') continue;
-    const turnId = messageTurnId(message);
-
-    // Tool pipeline nodes can trail a user-visible turn without proving that the turn is still open.
-    if (role === 'tool' || (role === 'assistant' && message.recipient !== 'all')) {
-      if (!executionTurnId && turnId) executionTurnId = turnId;
-      continue;
-    }
-    if (role === 'user') {
-      return executionTurnId ? { state: 'unknown', turnId: executionTurnId } : { state: 'open', turnId };
-    }
-    if (role !== 'assistant') return { state: 'unknown', turnId: turnId || executionTurnId };
-
-    if (message.channel !== 'final') return { state: 'open', turnId: turnId || executionTurnId };
-    const status = stableString(message.status).toLowerCase();
-    const isComplete = message?.metadata?.is_complete;
-    if (isComplete === true || status === 'finished_successfully') return { state: 'finalized', turnId };
-    if (isComplete === false || status === 'in_progress' || status === 'streaming') return { state: 'open', turnId };
-    return { state: 'unknown', turnId };
-  }
-  return { state: 'unknown', turnId: executionTurnId };
+export function isUnfinishedChatgptAssistantNode(message: any): boolean {
+  return (
+    !isHidden(message) &&
+    messageRole(message) === 'assistant' &&
+    (message.end_turn === false ||
+      message.status === 'in_progress' ||
+      message.status === 'streaming' ||
+      message.metadata?.is_complete === false)
+  );
 }
 
 export function hasUnfinishedChatgptApiExecution(branch: any[]): boolean {
@@ -572,25 +542,19 @@ export function hasUnfinishedChatgptApiExecution(branch: any[]): boolean {
   const latestTurn = branch.slice(lastUserIndex + 1);
   const lastFinalIndex = latestTurn.findLastIndex(
     (message) =>
+      !isHidden(message) &&
       messageRole(message) === 'assistant' &&
       message.recipient === 'all' &&
       message.channel === 'final' &&
       message.end_turn !== false &&
+      message.metadata?.is_complete !== false &&
+      message.status !== 'in_progress' &&
+      message.status !== 'streaming' &&
       (message.status === 'finished_successfully' ||
         message.metadata?.is_complete === true ||
         message.end_turn === true),
   );
-  return latestTurn
-    .slice(lastFinalIndex + 1)
-    .some(
-      (message) =>
-        !isHidden(message) &&
-        messageRole(message) === 'assistant' &&
-        ((message.end_turn === false && (message.recipient !== 'all' || message.channel === 'final')) ||
-          message.status === 'in_progress' ||
-          message.status === 'streaming' ||
-          message.metadata?.is_complete === false),
-    );
+  return latestTurn.slice(lastFinalIndex + 1).some(isUnfinishedChatgptAssistantNode);
 }
 
 function appendBlocks(parts: string[]): string {
@@ -606,7 +570,7 @@ function safeImageAlt(value: unknown): string {
     .slice(0, 200);
 }
 
-function renderImageBlocks(images: readonly PendingImage[]): string {
+function renderImageBlocks(images: readonly MessageImage[]): string {
   const seen = new Set<string>();
   const blocks: string[] = [];
   for (const image of images) {
@@ -630,84 +594,50 @@ export function buildChatgptApiSnapshot(input: {
   if (!responseId || responseId !== conversationId) throw apiSnapshotError('conversation_identity_mismatch');
 
   const branch = currentPageMessages(input.data?.messages, input.data?.current_node);
-  const backendCurrentTurn = currentTurnInfo(branch);
   const capturedAt = Number.isFinite(input.capturedAt) ? Number(input.capturedAt) : Date.now();
   const messages: any[] = [];
   const seenMessageKeys = new Set<string>();
   const partialReasons = new Set<string>();
   let pendingAuxiliary: PendingAuxiliary[] = [];
-  let pendingImages: PendingImage[] = [];
-  let precedingUserId = '';
+  let precedingMessageId = '';
 
   const markSchemaDrift = () => partialReasons.add(SCHEMA_DRIFT_REASON);
   const markUnownedAuxiliary = () => partialReasons.add(UNOWNED_AUXILIARY_REASON);
   if (hasUnfinishedChatgptApiExecution(branch)) partialReasons.add(UNFINISHED_TURN_REASON);
 
-  const flushPendingImages = () => {
-    if (!pendingImages.length) return;
-    const key = buildChatgptGeneratedImageMessageKey(pendingImages.map((image) => image.fileId));
-    if (!key) {
-      markSchemaDrift();
-      pendingImages = [];
-      return;
-    }
-    if (seenMessageKeys.has(key)) {
-      markSchemaDrift();
-      pendingImages = [];
-      return;
-    }
+  const appendVisibleMessage = (key: string, role: 'user' | 'assistant', contentMarkdown: string) => {
+    if (seenMessageKeys.has(key)) throw apiSnapshotError('chatgpt_api_duplicate_projected_message_key');
     seenMessageKeys.add(key);
-    messages.push({
-      messageKey: key,
-      role: 'assistant',
-      contentMarkdown: renderImageBlocks(pendingImages),
-      sequence: messages.length,
-      updatedAt: capturedAt,
-    });
-    pendingImages = [];
+    messages.push({ messageKey: key, role, contentMarkdown, sequence: messages.length, updatedAt: capturedAt });
   };
 
   const flushPendingWithoutOwner = () => {
-    flushPendingImages();
     if (pendingAuxiliary.length) {
       markUnownedAuxiliary();
       pendingAuxiliary = [];
     }
   };
 
-  const flushPendingStableTurn = () => {
-    flushPendingImages();
+  const flushPendingAtMessageBoundary = () => {
     if (!pendingAuxiliary.length) return;
-    const turnId = pendingAuxiliary[0]?.turnId || '';
-    const ownsOneStableTurn = !!turnId && pendingAuxiliary.every((item) => item.turnId === turnId);
-    const ownsPrecedingUser = !!precedingUserId && pendingAuxiliary.every((item) => !item.turnId);
-    const ownerId = ownsOneStableTurn ? turnId : ownsPrecedingUser ? precedingUserId : '';
     const markdown = appendBlocks(pendingAuxiliary.map((item) => item.markdown));
     pendingAuxiliary = [];
-    if (!ownerId || !markdown) {
+    // Execution turn ids can span several independent user and assistant messages.
+    // The preceding durable message is the boundary of this auxiliary-only group.
+    if (!precedingMessageId || !markdown) {
       markUnownedAuxiliary();
       return;
     }
 
-    const key = `${CHATGPT_API_PROVISIONAL_TURN_KEY_PREFIX}${ownerId}`;
-    if (seenMessageKeys.has(key)) {
-      markSchemaDrift();
-      return;
-    }
-    seenMessageKeys.add(key);
-    messages.push({
-      messageKey: key,
-      role: 'assistant',
-      contentMarkdown: composeThinkingMarkdown(markdown, ''),
-      sequence: messages.length,
-      updatedAt: capturedAt,
-    });
+    appendVisibleMessage(
+      `${CHATGPT_API_AUXILIARY_KEY_PREFIX}${precedingMessageId}`,
+      'assistant',
+      composeThinkingMarkdown(markdown, ''),
+    );
   };
 
   const pendingMatchesTurn = (turnId: string): boolean => {
-    const known = [...pendingAuxiliary.map((item) => item.turnId), ...pendingImages.map((item) => item.turnId)].filter(
-      Boolean,
-    );
+    const known = pendingAuxiliary.map((item) => item.turnId).filter(Boolean);
     if (!known.length) return true;
     if (!turnId) return false;
     return !known.some((value) => value !== turnId);
@@ -728,14 +658,14 @@ export function buildChatgptApiSnapshot(input: {
     if (type === 'model_editable_context') continue;
 
     if (role === 'user') {
-      // A later user message proves the preceding assistant turn is closed even when ChatGPT never emitted a final node.
-      // Keep its visible reasoning/progress under the stable turn id instead of discarding it.
-      flushPendingStableTurn();
+      // A user interruption closes the preceding visible message group even when the execution turn continues.
+      flushPendingAtMessageBoundary();
       if (!id) {
         markSchemaDrift();
         continue;
       }
       if (type !== 'text' && type !== 'multimodal_text') markSchemaDrift();
+      precedingMessageId = id;
       const parts = currentParts(message, markSchemaDrift);
       const images = collectMessageImages(message, markSchemaDrift);
       const attachments = currentAttachments(message, markSchemaDrift);
@@ -748,16 +678,7 @@ export function buildChatgptApiSnapshot(input: {
       ]);
       const hasOpaquePayload = parts.length > 0 || attachments.length > 0;
       if (!markdown && !hasOpaquePayload) continue;
-      if (seenMessageKeys.has(id)) throw apiSnapshotError('duplicate_message_key');
-      precedingUserId = id;
-      seenMessageKeys.add(id);
-      messages.push({
-        messageKey: id,
-        role: 'user',
-        contentMarkdown: markdown,
-        sequence: messages.length,
-        updatedAt: capturedAt,
-      });
+      appendVisibleMessage(id, 'user', markdown);
       continue;
     }
 
@@ -769,50 +690,22 @@ export function buildChatgptApiSnapshot(input: {
       const isStableOwner = message.channel === 'final';
       if (isStableOwner) {
         startTurn(turnId);
-        if (type !== 'text') markSchemaDrift();
-        const finalImages = collectMessageImages(message, markSchemaDrift);
-        if (hasUnsupportedAttachmentMetadata(message, finalImages, markSchemaDrift)) markSchemaDrift();
-        pendingImages.push(...finalImages);
+        if (type !== 'text' && type !== 'multimodal_text') markSchemaDrift();
+        const images = collectMessageImages(message, markSchemaDrift);
+        if (hasUnsupportedAttachmentMetadata(message, images, markSchemaDrift)) markSchemaDrift();
 
         const markdown = composeThinkingMarkdown(
           appendBlocks(pendingAuxiliary.map((item) => item.markdown)),
           appendBlocks([
             renderTextParts(message, markSchemaDrift, true),
-            renderImageBlocks(pendingImages),
+            renderImageBlocks(images),
             renderNonImageAttachments(message, markSchemaDrift),
           ]),
         );
-        let imageOwnerKey = buildChatgptGeneratedImageMessageKey(pendingImages.map((image) => image.fileId));
-        if (pendingImages.length && !imageOwnerKey) {
-          markSchemaDrift();
-          pendingImages = [];
-          imageOwnerKey = '';
-        }
-        const ownerKey =
-          imageOwnerKey ||
-          (backendCurrentTurn.state === 'open' && turnId && turnId === backendCurrentTurn.turnId
-            ? `${CHATGPT_API_PROVISIONAL_TURN_KEY_PREFIX}${turnId}`
-            : id);
-        if (!ownerKey) {
-          markSchemaDrift();
-          flushPendingWithoutOwner();
-          continue;
-        }
-        if (!markdown && !pendingImages.length) {
-          pendingAuxiliary = [];
-          continue;
-        }
-        if (seenMessageKeys.has(ownerKey)) throw apiSnapshotError('duplicate_message_key');
-        seenMessageKeys.add(ownerKey);
-        messages.push({
-          messageKey: ownerKey,
-          role: 'assistant',
-          contentMarkdown: markdown,
-          sequence: messages.length,
-          updatedAt: capturedAt,
-        });
         pendingAuxiliary = [];
-        pendingImages = [];
+        if (!markdown) continue;
+        appendVisibleMessage(id, 'assistant', markdown);
+        precedingMessageId = id;
         continue;
       }
 
@@ -833,15 +726,8 @@ export function buildChatgptApiSnapshot(input: {
       flushPendingWithoutOwner();
       const markdown = renderTextParts(message, markSchemaDrift);
       if (!id || !markdown) continue;
-      if (seenMessageKeys.has(id)) throw apiSnapshotError('duplicate_message_key');
-      seenMessageKeys.add(id);
-      messages.push({
-        messageKey: id,
-        role: 'assistant',
-        contentMarkdown: markdown,
-        sequence: messages.length,
-        updatedAt: capturedAt,
-      });
+      appendVisibleMessage(id, 'assistant', markdown);
+      precedingMessageId = id;
       continue;
     }
 
@@ -861,14 +747,19 @@ export function buildChatgptApiSnapshot(input: {
         )
       )
         markSchemaDrift();
-      pendingImages.push(...images);
+      const markdown = renderImageBlocks(images);
+      if (!markdown) continue;
+      // The generated result is itself a durable visible message, independent of later text replies.
+      flushPendingAtMessageBoundary();
+      appendVisibleMessage(id, 'assistant', markdown);
+      precedingMessageId = id;
       continue;
     }
 
     markSchemaDrift();
   }
 
-  flushPendingStableTurn();
+  flushPendingAtMessageBoundary();
   if (!messages.length) throw apiSnapshotError('no_visible_messages');
 
   const title = stableString(input.data?.title) || 'ChatGPT';

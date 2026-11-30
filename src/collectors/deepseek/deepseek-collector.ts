@@ -5,6 +5,8 @@ import { DEEPSEEK_MESSAGE_ID_ATTRIBUTE } from '@collectors/deepseek/deepseek-mes
 import {
   appendImageMarkdown,
   extractImageUrlsFromElement,
+  extractBlobImageUrlsFromElement,
+  readDomBlobImage,
   firstUserMessageTitle,
   inEditMode as inEditModeUtil,
   renderedElementText,
@@ -143,11 +145,7 @@ export function createDeepseekCollectorDef(env: CollectorEnv): CollectorDefiniti
     const text = role === 'user' ? extractUserText(item) : extractAssistantText(item);
     const contentNode = role === 'assistant' ? assistantContentNode(item) || item : item;
     const imageUrls = extractImageUrlsFromElement(contentNode);
-    const blobUrls: string[] = [];
-    for (const img of Array.from(contentNode.querySelectorAll('img'))) {
-      const source = [img.currentSrc, img.getAttribute('src')].find((url) => /^blob:/i.test(String(url || '')));
-      if (source && !blobUrls.includes(source)) blobUrls.push(source);
-    }
+    const blobUrls = extractBlobImageUrlsFromElement(contentNode);
     const answerMarkdown = role === 'assistant' ? extractAssistantMarkdown(item) || text : text;
     const thinkingNode = role === 'assistant' ? item.querySelector('.ds-think-content') : null;
     const thinkingMarkdown = thinkingNode ? String(deepseekMarkdown.extractAssistantMarkdown(thinkingNode) || '') : '';
@@ -163,25 +161,10 @@ export function createDeepseekCollectorDef(env: CollectorEnv): CollectorDefiniti
   async function resolveBlobImage(blobUrl: string, cache: Map<string, string>): Promise<string | null> {
     const cached = cache.get(blobUrl);
     if (cached) return cached;
-    try {
-      const fetchFn = (env.window as any).fetch || globalThis.fetch;
-      const response = await fetchFn(blobUrl);
-      if (!response.ok) return null;
-      const blob = await response.blob();
-      if (!blob.size || !/^image\//i.test(blob.type)) return null;
-      const FileReaderCtor = (env.window as any).FileReader;
-      const dataUrl = await new Promise<string>((resolve, reject) => {
-        const reader = new FileReaderCtor();
-        reader.onload = () => resolve(String(reader.result || ''));
-        reader.onerror = () => reject(reader.error);
-        reader.readAsDataURL(blob);
-      });
-      if (!/^data:image\//i.test(dataUrl)) return null;
-      cache.set(blobUrl, dataUrl);
-      return dataUrl;
-    } catch {
-      return null;
-    }
+    const result = await readDomBlobImage(env.window, blobUrl);
+    if (!result.ok) return null;
+    cache.set(blobUrl, result.dataUrl);
+    return result.dataUrl;
   }
 
   function compactFingerprint(value: string): string {

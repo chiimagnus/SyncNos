@@ -5,6 +5,7 @@ import { sendMessage } from '@platform/runtime/runtime';
 import {
   buildChatgptApiSnapshot,
   hasUnfinishedChatgptApiExecution,
+  isUnfinishedChatgptAssistantNode,
   type ChatgptApiSnapshotResult,
 } from '@services/integrations/chatgpt/api-snapshot';
 import type { ChatgptApiCheckpoint } from '@services/conversations/domain/models';
@@ -61,13 +62,34 @@ async function requestPageWithRetry(
   }
 }
 
+function attachmentIdentity(attachments: any): unknown {
+  return Array.isArray(attachments)
+    ? attachments.map((attachment: any) => [
+        String(attachment?.id || ''),
+        String(attachment?.name || ''),
+        String(attachment?.mime_type || ''),
+      ])
+    : attachments == null
+      ? []
+      : null;
+}
+
 function currentNodeSignature(message: any): string {
+  const metadata = message?.metadata;
   return JSON.stringify([
+    message?.author?.role,
+    message?.recipient,
+    message?.channel,
     message?.content,
     message?.status,
     message?.end_turn,
-    message?.metadata?.is_complete,
-    message?.metadata?.parent_id,
+    metadata?.is_complete,
+    metadata?.parent_id,
+    metadata?.turn_id,
+    metadata?.is_visually_hidden_from_conversation === true,
+    metadata?.image_gen_title,
+    attachmentIdentity(metadata?.attachments),
+    metadata?.content_references,
   ]);
 }
 
@@ -86,14 +108,11 @@ async function userSignature(markdown: string, rawUser: any): Promise<string> {
       ]
     : [String(content?.content_type || ''), content?.text || content?.content || ''];
   const parentId = typeof rawUser?.metadata?.parent_id === 'string' ? rawUser.metadata.parent_id : '';
-  const attachments = Array.isArray(rawUser?.metadata?.attachments)
-    ? rawUser.metadata.attachments.map((attachment: any) => [
-        String(attachment?.id || ''),
-        String(attachment?.name || ''),
-        String(attachment?.mime_type || ''),
-      ])
-    : [];
-  const bytes = new TextEncoder().encode(JSON.stringify([markdown, rawContent, parentId, attachments]));
+  const attachments = attachmentIdentity(rawUser?.metadata?.attachments);
+  // A projection change invalidates older checkpoints so the next full capture can reconcile historical keys.
+  const bytes = new TextEncoder().encode(
+    JSON.stringify(['message-boundary-v3', markdown, rawContent, parentId, attachments]),
+  );
   const hash = await crypto.subtle.digest('SHA-256', bytes);
   return Array.from(new Uint8Array(hash), (byte) => byte.toString(16).padStart(2, '0')).join('');
 }
@@ -217,8 +236,10 @@ export async function captureCurrentChatgptConversationViaApi(input?: {
     if (!Array.isArray(messages) || !messages.length || !pageInfo || typeof pageInfo.has_previous_page !== 'boolean') {
       throw apiCaptureError('chatgpt_api_page_schema');
     }
+    // Older page responses may omit the ID, but an explicit mismatch is never safe.
+    if ((page === 0 || data.conversation_id != null) && data.conversation_id !== route.conversationId)
+      throw apiCaptureError('chatgpt_api_conversation_identity');
     if (page === 0) {
-      if (data.conversation_id !== route.conversationId) throw apiCaptureError('chatgpt_api_conversation_identity');
       title = typeof data.title === 'string' ? data.title : 'ChatGPT';
       currentNode = String(data.current_node || '');
       if (!currentNode || currentNode !== messages.at(-1)?.id)
@@ -251,7 +272,21 @@ export async function captureCurrentChatgptConversationViaApi(input?: {
         parentById.set(id, parent);
       }
     }
-    const visible = messages.filter(retainForRendering);
+    const visible = messages.flatMap((message: any) => {
+      if (retainForRendering(message)) return [message];
+      if (!isUnfinishedChatgptAssistantNode(message)) return [];
+      // Carry only execution status across page boundaries, never opaque tool arguments or results.
+      return [
+        {
+          id: message.id,
+          author: message.author,
+          recipient: message.recipient,
+          status: message.status,
+          end_turn: message.end_turn,
+          metadata: { is_complete: message.metadata?.is_complete },
+        },
+      ];
+    });
     if (page === 0 && !visible.some((message: any) => message.id === currentNode)) {
       visible.push(messages.at(-1));
     }
@@ -307,17 +342,6 @@ export async function captureCurrentChatgptConversationViaApi(input?: {
         }
       }
     }
-    if (
-      !retained.some(
-        (message) =>
-          message?.metadata?.is_visually_hidden_from_conversation !== true &&
-          (message?.author?.role === 'user' || (message?.author?.role === 'assistant' && message?.recipient === 'all')),
-      )
-    ) {
-      if (completed) throw apiCaptureError('chatgpt_api_no_visible_messages');
-      cursor = firstId;
-      continue;
-    }
     let result: ChatgptApiSnapshotResult;
     try {
       result = buildChatgptApiSnapshot({
@@ -333,7 +357,8 @@ export async function captureCurrentChatgptConversationViaApi(input?: {
       });
     } catch (error) {
       // Commentary without a stable owner may only become saveable after older pages arrive.
-      if (!completed && (error as any)?.code === 'no_visible_messages') {
+      if ((error as any)?.code === 'no_visible_messages') {
+        if (completed) throw apiCaptureError('chatgpt_api_no_visible_messages');
         cursor = firstId;
         continue;
       }
@@ -384,7 +409,7 @@ export async function captureCurrentChatgptConversationViaApi(input?: {
         const stableTail = scopedResult.snapshot.captureMeta.completeness === 'complete' && !currentNodeInProgress;
         assertRoute();
         result = scopedResult;
-        if (!stableTail) {
+        if (currentNodeInProgress) {
           const meta = result.snapshot.captureMeta;
           result.snapshot.captureMeta = {
             ...meta,

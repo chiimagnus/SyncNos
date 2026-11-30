@@ -7,7 +7,10 @@ export type CaptureMeta = {
   metrics?: Record<string, number | boolean>;
 };
 
-export type CaptureMessageMergePolicy = 'preserve-existing-markdown' | 'preserve-existing-content';
+export type CaptureMessageMergePolicy =
+  | 'preserve-existing-markdown'
+  | 'preserve-existing-content'
+  | 'preserve-existing-content-with-images';
 
 export type CaptureMessageTransientFields = {
   captureSequencePolicy?: 'preserve-existing-tail' | 'reconcile-existing-order';
@@ -96,7 +99,11 @@ function normalizeMeta(raw: unknown): CaptureMeta | null {
 }
 
 function normalizedMergePolicy(value: unknown): CaptureMessageMergePolicy | null {
-  return value === 'preserve-existing-markdown' || value === 'preserve-existing-content' ? value : null;
+  return value === 'preserve-existing-markdown' ||
+    value === 'preserve-existing-content' ||
+    value === 'preserve-existing-content-with-images'
+    ? value
+    : null;
 }
 
 function isStablePartialKey(value: unknown): value is string {

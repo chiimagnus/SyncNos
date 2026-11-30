@@ -1,4 +1,9 @@
-import type { ChatgptApiCheckpoint, Conversation, ConversationMessage } from '@services/conversations/domain/models';
+import {
+  CHATGPT_DOM_HISTORY_VERSION,
+  type ChatgptApiCheckpoint,
+  type Conversation,
+  type ConversationMessage,
+} from '@services/conversations/domain/models';
 import {
   normalizeCanonicalVideoChapters,
   normalizeCanonicalVideoTranscriptCues,
@@ -14,6 +19,11 @@ import {
 } from '@services/conversations/domain/orphaned-messages';
 import { canonicalChatIdentityFromUrl, canonicalChatUrlFromUrl } from '@services/conversations/domain/chat-identity';
 import { normalizeNotionId } from '@services/shared/notion-id';
+import { normalizeText } from '@services/shared/normalize';
+import {
+  collectMarkdownImageReferences,
+  replaceMarkdownImageReferences,
+} from '@services/shared/markdown-image-references';
 import { canonicalizeArticleUrl, normalizeHttpUrl } from '@services/url-cleaning/http-url';
 import { canonicalizeVideoUrl, detectSupportedVideoPagePlatform } from '@services/url-cleaning/video-url';
 import {
@@ -215,6 +225,27 @@ function resolveMessageTimestamp(
   return { present: true, value: Date.now() };
 }
 
+// Only extend a known message when the body matches and every existing image
+// is still represented. Never replace a richer or differently edited snapshot.
+function enrichPreservedMessageImages(existing: string, incoming: string): string {
+  const existingImages = collectMarkdownImageReferences(existing);
+  const incomingImages = collectMarkdownImageReferences(incoming);
+  if (!incomingImages.length) return existing;
+  const incomingTargets = new Set(incomingImages.map((reference) => reference.target));
+  if (existingImages.some((reference) => !incomingTargets.has(reference.target))) return existing;
+  const body = (markdown: string, references: ReturnType<typeof collectMarkdownImageReferences>) =>
+    normalizeText(replaceMarkdownImageReferences(markdown, references, () => ({ replacement: '' })));
+  if (body(existing, existingImages) !== body(incoming, incomingImages)) return existing;
+  const existingTargets = new Set(existingImages.map((reference) => reference.target));
+  const added: string[] = [];
+  for (const reference of incomingImages) {
+    if (existingTargets.has(reference.target)) continue;
+    existingTargets.add(reference.target);
+    added.push(reference.full);
+  }
+  return added.length ? [existing.trimEnd(), added.join('\n')].filter(Boolean).join('\n\n') : existing;
+}
+
 function resolveMessageContentMerge(
   existing: any,
   message: any,
@@ -222,20 +253,20 @@ function resolveMessageContentMerge(
   contentMarkdown: string;
   preserveExistingTimestamp: boolean;
 } {
-  const policy =
-    message?.captureMergePolicy === 'preserve-existing-markdown' ||
-    message?.captureMergePolicy === 'preserve-existing-content'
-      ? message.captureMergePolicy
-      : null;
+  const policy = message?.captureMergePolicy;
   const incomingMarkdown = String(message?.contentMarkdown ?? '');
   const existingMarkdown = String(existing?.contentMarkdown ?? '');
+  const preserveExistingContent =
+    policy === 'preserve-existing-content' || policy === 'preserve-existing-content-with-images';
   const preserveExistingMarkdown =
-    !!existing &&
-    (policy === 'preserve-existing-content' || policy === 'preserve-existing-markdown') &&
-    !!existingMarkdown.trim();
+    !!existing && (preserveExistingContent || policy === 'preserve-existing-markdown') && !!existingMarkdown.trim();
   return {
-    contentMarkdown: preserveExistingMarkdown ? existingMarkdown : incomingMarkdown,
-    preserveExistingTimestamp: policy === 'preserve-existing-content' && !!existing,
+    contentMarkdown: preserveExistingMarkdown
+      ? policy === 'preserve-existing-content-with-images' && existing.role === message.role
+        ? enrichPreservedMessageImages(existingMarkdown, incomingMarkdown)
+        : existingMarkdown
+      : incomingMarkdown,
+    preserveExistingTimestamp: preserveExistingContent && !!existing,
   };
 }
 
@@ -1520,7 +1551,8 @@ export async function syncConversationMessages(
           const range = IDBKeyRange.bound([conversationId, -Infinity] as any, [conversationId, Infinity] as any);
           const storedCount = await reqToPromise(stores.messages.index('by_conversationId_sequence').count(range));
           // Full writes + matching cardinality prove set equality without reading every stored message.
-          if (allCapturedKeysWritten && storedCount === capturedKeys.size) next.chatgptDomHistoryVerified = true;
+          if (allCapturedKeysWritten && storedCount === capturedKeys.size)
+            next.chatgptDomHistoryVerified = CHATGPT_DOM_HISTORY_VERSION;
           else delete next.chatgptDomHistoryVerified;
         } else if (options?.domHistoryVerified === false || (mode !== 'append' && messagesChanged)) {
           delete next.chatgptDomHistoryVerified;
@@ -1594,22 +1626,22 @@ export async function syncConversationMessages(
         const sequenceOverrides = new Map<string, number>();
         let existingByKey: Map<unknown, any> | null = null;
         let nextTailSequence = 0;
-        if (reconcileKeys.length) {
+        if (reconcileKeys.length || options?.domHistoryVerified === true) {
           const seqIdx = stores.messages.index('by_conversationId_sequence');
           const range = IDBKeyRange.bound([conversationId, -Infinity] as any, [conversationId, Infinity] as any);
           const storedRows = (await reqToPromise(seqIdx.getAll(range) as any)) as any[];
           existingByKey = new Map<unknown, any>();
+          let maxSequence = -Infinity;
           for (const row of storedRows) {
             if (!row || !Object.prototype.hasOwnProperty.call(row, 'messageKey')) continue;
             existingByKey.set(row.messageKey, row);
+            const sequence = Number(row.sequence);
+            if (Number.isFinite(sequence)) maxSequence = Math.max(maxSequence, sequence);
           }
-          const finiteSequences = storedRows
-            .map((row) => Number(row?.sequence))
-            .filter((sequence) => Number.isFinite(sequence));
-          nextTailSequence = finiteSequences.length ? Math.max(...finiteSequences) + 1 : 0;
+          nextTailSequence = Number.isFinite(maxSequence) ? maxSequence + 1 : 0;
 
-          const reconciled = mergeAnchoredMessageOrder(storedRows, reconcileKeys);
-          if (reconciled.anchored && reconciled.changed) {
+          const reconciled = reconcileKeys.length ? mergeAnchoredMessageOrder(storedRows, reconcileKeys) : null;
+          if (reconciled?.anchored && reconciled.changed) {
             const sequenceByKey = new Map(reconciled.keys.map((key, index) => [key, index]));
             for (const key of reconcileKeys) {
               const sequence = sequenceByKey.get(key);
@@ -1705,9 +1737,15 @@ export async function syncConversationMessages(
       const range = IDBKeyRange.bound([conversationId, -Infinity] as any, [conversationId, Infinity] as any);
       const storedRows = (await reqToPromise(seqIdx.getAll(range) as any)) as any[];
       const existingByKey = new Map<unknown, any>();
+      const existingBySequence = new Map<number, any[]>();
       for (const row of storedRows) {
         if (!row || !Object.prototype.hasOwnProperty.call(row, 'messageKey')) continue;
         existingByKey.set(row.messageKey, row);
+        const sequence = Number(row.sequence);
+        if (!Number.isFinite(sequence)) continue;
+        const candidates = existingBySequence.get(sequence);
+        if (candidates) candidates.push(row);
+        else existingBySequence.set(sequence, [row]);
       }
 
       const presentKeys = new Set<string>();
@@ -1723,7 +1761,8 @@ export async function syncConversationMessages(
         const aliasProbe = { ...m, sequence };
         const semanticAlias = existing
           ? null
-          : storedRows.find((candidate) => isSemanticMessageAlias(candidate, aliasProbe)) || null;
+          : existingBySequence.get(sequence)?.find((candidate) => isSemanticMessageAlias(candidate, aliasProbe)) ||
+            null;
         if (semanticAlias?.messageKey) structuralAliasKeys.add(String(semanticAlias.messageKey));
         const semanticBaseline = existing || semanticAlias;
         const existingForResolution = semanticAlias ? { ...semanticAlias, id: undefined } : existing;
