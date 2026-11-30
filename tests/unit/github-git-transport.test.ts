@@ -5,7 +5,7 @@ import {
   commitGithubStagedOperations,
   commitGithubStagedOperationsOnce,
   createGithubBlob,
-  resolveOwnedGithubDeletes,
+  resolveGithubTreeOperations,
   validateGithubGitPath,
   validateGithubStagedOperations,
 } from '@services/sync/github/github-git-transport';
@@ -71,6 +71,43 @@ describe('github git transport staged path/delete resolver', () => {
     );
   });
 
+  it('rejects staged paths where a file is also used as a directory', () => {
+    expect(() =>
+      validateGithubStagedOperations([
+        { type: 'write', path: 'folder/note.md', content: 'a' },
+        { type: 'reuse', path: 'folder/note.md/image.png', sha: BLOB_1 },
+      ]),
+    ).toThrow('github_git_path_conflict');
+  });
+
+  it.each([
+    { path: 'README.md', type: 'blob' as const, sha: BLOB_1, target: 'README.md/note.md' },
+    { path: 'notes.md', type: 'tree' as const, sha: TREE_A, target: 'notes.md' },
+  ])('rejects a remote file/directory conflict at $target without writing', async ({ target, ...entry }) => {
+    const { api: reader } = createApi({ [ROOT]: tree([entry]) });
+    const api = {
+      ...reader,
+      async post<T>(): Promise<T> {
+        throw new Error('must-not-write');
+      },
+      async patch<T>(): Promise<T> {
+        throw new Error('must-not-update-ref');
+      },
+    };
+    await expect(
+      commitGithubStagedOperationsOnce(
+        {
+          repository: 'owner/repo',
+          branch: 'main',
+          headSha: 'f'.repeat(40),
+          treeSha: ROOT,
+          operations: [{ type: 'write', path: target, content: 'note' }],
+        },
+        api,
+      ),
+    ).rejects.toMatchObject({ code: 'github_git_path_conflict' });
+  });
+
   it('resolves nested owned deletes and caches shared subtrees by SHA', async () => {
     const { api, calls } = createApi({
       [ROOT]: tree([{ path: 'folder', type: 'tree', sha: TREE_A }]),
@@ -81,7 +118,7 @@ describe('github git transport staged path/delete resolver', () => {
       ]),
     });
 
-    const result = await resolveOwnedGithubDeletes(
+    const result = await resolveGithubTreeOperations(
       {
         repository: 'owner/repo',
         treeSha: ROOT,
@@ -113,7 +150,7 @@ describe('github git transport staged path/delete resolver', () => {
       [ROOT]: tree([{ path: 'folder', type: 'tree', sha: TREE_A }]),
       [TREE_A]: tree([]),
     });
-    const result = await resolveOwnedGithubDeletes(
+    const result = await resolveGithubTreeOperations(
       {
         repository: 'owner/repo',
         treeSha: ROOT,
@@ -132,7 +169,7 @@ describe('github git transport staged path/delete resolver', () => {
     const { api } = createApi({
       [ROOT]: tree([{ path: 'folder', type: 'blob', sha: BLOB_1 }]),
     });
-    const result = await resolveOwnedGithubDeletes(
+    const result = await resolveGithubTreeOperations(
       { repository: 'owner/repo', treeSha: ROOT, operations: [{ type: 'delete', path: 'folder/nested.md' }] },
       api,
     );
@@ -148,7 +185,7 @@ describe('github git transport staged path/delete resolver', () => {
       { truncated: false, tree: [{ path: 'old.md', type: 'commit', sha: TREE_A }] },
     ]) {
       const { api } = createApi({ [ROOT]: rootValue });
-      const result = await resolveOwnedGithubDeletes(
+      const result = await resolveGithubTreeOperations(
         { repository: 'owner/repo', treeSha: ROOT, operations: [{ type: 'delete', path: 'old.md' }] },
         api,
       );
@@ -167,7 +204,7 @@ describe('github git transport staged path/delete resolver', () => {
       ]),
       [TREE_A]: new Error('network'),
     });
-    const result = await resolveOwnedGithubDeletes(
+    const result = await resolveGithubTreeOperations(
       {
         repository: 'owner/repo',
         treeSha: ROOT,
@@ -187,7 +224,7 @@ describe('github git transport staged path/delete resolver', () => {
     const { api } = createApi({
       [ROOT]: { truncated: false, tree: [{ path: 'folder', type: 'tree', sha: 'bad' }] },
     });
-    const result = await resolveOwnedGithubDeletes(
+    const result = await resolveGithubTreeOperations(
       { repository: 'owner/repo', treeSha: ROOT, operations: [{ type: 'delete', path: 'folder/old.md' }] },
       api,
     );
@@ -377,7 +414,7 @@ describe('github git transport staged path/delete resolver', () => {
     let patches = 0;
     const api = {
       async get<T>(): Promise<T> {
-        throw new Error('no deletes');
+        return tree([]) as T;
       },
       async post<T>(path: string): Promise<T> {
         if (path.endsWith('/git/blobs')) return { sha: BLOB_1 } as T;
@@ -421,7 +458,7 @@ describe('github git transport staged path/delete resolver', () => {
     const outcomeUnknown = new GithubApiError('github_outcome_unknown', 0, 'github_outcome_unknown');
     const api = {
       async get<T>(): Promise<T> {
-        throw new Error('no deletes');
+        return tree([]) as T;
       },
       async post<T>(path: string): Promise<T> {
         if (path.endsWith('/git/trees')) return { sha: NEW_TREE } as T;
@@ -472,6 +509,7 @@ describe('github git transport staged path/delete resolver', () => {
         }
         if (path.endsWith(HEAD_1)) return { tree: { sha: BASE_1 } } as T;
         if (path.endsWith(HEAD_2)) return { tree: { sha: BASE_2 } } as T;
+        if (path.endsWith(BASE_1) || path.endsWith(BASE_2)) return tree([]) as T;
         throw new Error(`unexpected:${path}`);
       },
       async post<T>(path: string, body?: unknown): Promise<T> {
@@ -549,6 +587,7 @@ describe('github git transport staged path/delete resolver', () => {
           return { object: { type: 'commit', sha: HEAD } } as T;
         }
         if (path.endsWith(HEAD)) return { tree: { sha: BASE } } as T;
+        if (path.endsWith(BASE)) return tree([]) as T;
         throw new Error(`unexpected:${path}`);
       },
       async post<T>(path: string): Promise<T> {
@@ -585,6 +624,7 @@ describe('github git transport staged path/delete resolver', () => {
           return { object: { type: 'commit', sha: HEAD } } as T;
         }
         if (path.endsWith(HEAD)) return { tree: { sha: BASE } } as T;
+        if (path.endsWith(BASE)) return tree([]) as T;
         throw new Error(`unexpected:${path}`);
       },
       async post<T>(path: string): Promise<T> {
@@ -661,7 +701,7 @@ describe('github git transport staged path/delete resolver', () => {
   it('rejects invalid repository/root tree inputs before making any remote read', async () => {
     const { api, calls } = createApi({});
     await expect(
-      resolveOwnedGithubDeletes(
+      resolveGithubTreeOperations(
         { repository: '../repo', treeSha: ROOT, operations: [{ type: 'delete', path: 'old.md' }] },
         api,
       ),
@@ -669,7 +709,7 @@ describe('github git transport staged path/delete resolver', () => {
     expect(calls).toHaveLength(0);
 
     await expect(
-      resolveOwnedGithubDeletes(
+      resolveGithubTreeOperations(
         { repository: 'owner/repo', treeSha: 'bad', operations: [{ type: 'delete', path: 'old.md' }] },
         api,
       ),

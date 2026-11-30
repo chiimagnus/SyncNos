@@ -562,6 +562,12 @@ function providerConfigPatch(provider, keyInput, value) {
     github: {
       repository: 'repository',
       branch: 'branch',
+      'chat-folder': 'chatFolder',
+      'article-folder': 'articleFolder',
+      'video-folder': 'videoFolder',
+      'chat-attachment-folder': 'chatAttachmentFolder',
+      'article-attachment-folder': 'articleAttachmentFolder',
+      'video-attachment-folder': 'videoAttachmentFolder',
     },
   };
   const target = maps[provider]?.[key];
@@ -743,6 +749,7 @@ function usage(platform = process.platform) {
     '  github auth status|start|poll|cancel|disconnect',
     '  github repos list',
     '  github config get|set <key> <value>',
+    '    keys: repository, branch, {chat,article,video}-folder, {chat,article,video}-attachment-folder',
     '  github test|init',
     '  sync <conversation-id> [...] --to notion|obsidian|feishu|github [--no-wait] [--timeout <seconds>]',
     '  sync status --provider notion|obsidian|feishu|github',

@@ -47,7 +47,9 @@ export function buildGithubSyncedMarkdownUrl(input: {
   const markdownPaths = Object.entries(files)
     .filter(([, file]) => (file as any)?.kind === 'markdown')
     .map(([path]) => path)
-    .filter((path) => isGithubManagedPathOwnedByConversation(path, 'markdown', input.conversation));
+    .filter((path) =>
+      isGithubManagedPathOwnedByConversation(path, 'markdown', input.conversation, continuity.githubOutputDirectories),
+    );
   if (markdownPaths.length !== 1) return '';
 
   try {

@@ -662,9 +662,38 @@ describe('backup service', () => {
       importBackupZipMerge(
         emptyBackupZipEntries({ obsidian_video_attachment_folder: '../outside', other_setting: 'bad' }),
       ),
-    ).rejects.toThrow('escapes the vault');
+    ).rejects.toThrow('escapes the storage root');
     expect(chromeMock.__store.obsidian_chat_attachment_folder).toBe('images');
     expect(chromeMock.__store.other_setting).toBeUndefined();
+  });
+
+  it('restores GitHub Markdown paths and rejects unsafe paths before applying settings', async () => {
+    const chromeMock = mockChromeStorage();
+    // @ts-expect-error test global
+    globalThis.chrome = chromeMock;
+    // @ts-expect-error test global
+    globalThis.browser = undefined;
+    const stats = await importBackupZipMerge(
+      emptyBackupZipEntries({
+        github_chat_folder: './Notes/AI chats',
+        github_chat_attachment_folder: 'Shared/../Shared assets',
+        github_article_attachment_folder: 'Shared assets',
+      }),
+    );
+    expect(stats.settingsApplied).toBe(3);
+    expect(chromeMock.__store.github_chat_folder).toBe('Notes/AI chats');
+    expect(chromeMock.__store.github_chat_attachment_folder).toBe('Shared assets');
+    expect(chromeMock.__store.github_article_attachment_folder).toBe('Shared assets');
+    await expect(
+      importBackupZipMerge(
+        emptyBackupZipEntries({
+          github_video_folder: '.github/workflows',
+          other_setting: 'bad',
+        }),
+      ),
+    ).rejects.toThrow('github_settings_invalid:videoFolder');
+    expect(chromeMock.__store.other_setting).toBeUndefined();
+    expect(chromeMock.__store.github_chat_folder).toBe('Notes/AI chats');
   });
 
   it('restores the portable ChatGPT Advanced API capture setting', async () => {

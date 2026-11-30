@@ -5,6 +5,8 @@ import { SettingsDocsLink } from '@ui/settings/SettingsDocsLink';
 import { SettingsFormRow } from './SettingsFormRow';
 import { SettingsSyncSection } from './SettingsSyncSection';
 import { SettingsGroup } from './SettingsGroup';
+import { MarkdownPathSettings } from './MarkdownPathSettings';
+import type { MarkdownPathConfig, MarkdownPathField } from '@services/sync/shared/markdown-attachment-path';
 import {
   buttonClassName,
   dangerButtonClassName,
@@ -45,6 +47,9 @@ export function GitHubSettingsSection(props: {
   targetUnavailable: boolean;
   repository: string;
   branch: string;
+  paths: MarkdownPathConfig;
+  onChangePath: (field: MarkdownPathField, value: string) => void;
+  onSavePath: (field: MarkdownPathField) => void;
   verificationUrl: string;
   appUrl: string;
   installUrl: string;
@@ -75,6 +80,9 @@ export function GitHubSettingsSection(props: {
     targetUnavailable,
     repository,
     branch,
+    paths,
+    onChangePath,
+    onSavePath,
     verificationUrl,
     appUrl,
     installUrl,
@@ -322,6 +330,14 @@ export function GitHubSettingsSection(props: {
           </SettingsGroup>
         </>
       ) : null}
+      <MarkdownPathSettings
+        busy={busy}
+        ariaLabel={t('githubPaths')}
+        note={t('githubAttachmentFolderHelp')}
+        paths={paths}
+        onChange={onChangePath}
+        onSave={onSavePath}
+      />
     </SettingsSyncSection>
   );
 }

@@ -515,7 +515,9 @@ function readOwnedGithubCleanupSnapshot(
       : {};
   if (!remoteKey || !conversation) return null;
   const paths = Object.entries(managedFiles)
-    .filter(([path, metadata]) => isGithubManagedPathOwnedByConversation(path, metadata?.kind, conversation))
+    .filter(([path, metadata]) =>
+      isGithubManagedPathOwnedByConversation(path, metadata?.kind, conversation, continuity.githubOutputDirectories),
+    )
     .map(([path]) => path);
   return paths.length ? { remoteKey, paths } : null;
 }

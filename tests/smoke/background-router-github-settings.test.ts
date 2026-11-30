@@ -1,3 +1,4 @@
+import { GITHUB_DEFAULTS } from '@services/sync/github/settings-store';
 import { createBackgroundRouter } from '@platform/messaging/background-router';
 import { GITHUB_MESSAGE_TYPES } from '@platform/messaging/message-contracts';
 import {
@@ -10,20 +11,7 @@ const ACCESS_TOKEN = 'sentinel_access_token';
 const REFRESH_TOKEN = 'sentinel_refresh_token';
 const DEVICE_CODE = 'sentinel_device_code';
 
-const settings = {
-  repository: 'owner/repo',
-  branch: 'main',
-  chatFolder: 'SyncNos-AIChats',
-  articleFolder: 'SyncNos-WebArticles',
-  videoFolder: 'SyncNos-Videos',
-  defaults: {
-    repository: '',
-    branch: '',
-    chatFolder: 'SyncNos-AIChats',
-    articleFolder: 'SyncNos-WebArticles',
-    videoFolder: 'SyncNos-Videos',
-  },
-};
+const settings = { ...GITHUB_DEFAULTS, repository: 'owner/repo', branch: 'main', defaults: GITHUB_DEFAULTS };
 
 function createHarness(overrides: Partial<GithubSettingsHandlersDeps> = {}) {
   const deps = {
@@ -151,6 +139,15 @@ describe('background-router GitHub settings routes', () => {
     expect(clearAuthState).toHaveBeenCalledTimes(1);
     const disconnected = await router.dispatch({ type: GITHUB_MESSAGE_TYPES.DISCONNECT });
     expect(disconnected.data).toMatchObject({ auth: { state: 'disconnected' }, disconnectedLocal: true });
+  });
+
+  it('round trips directory fields through the same validated settings handler', async () => {
+    const paths = { chatFolder: 'Deep/Chats', chatAttachmentFolder: 'Shared' };
+    const saveSettings = vi.fn(async () => ({ ...settings, ...paths }));
+    const { router } = createHarness({ saveSettings });
+    const response = await router.dispatch({ type: GITHUB_MESSAGE_TYPES.SAVE_SETTINGS, ...paths });
+    expect(response).toMatchObject({ ok: true, data: { settings: paths } });
+    expect(saveSettings).toHaveBeenCalledWith(paths);
   });
 
   it('rejects disconnect through the shared maintenance owner before clearing auth', async () => {

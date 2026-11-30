@@ -1,3 +1,4 @@
+import { getGithubPathConfig } from '@services/sync/github/settings-store';
 // @vitest-environment jsdom
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -238,6 +239,9 @@ describe('settings section definitions', () => {
       appUrl: 'https://github.com/apps/syncnos',
       installUrl: 'https://github.com/apps/syncnos/installations/new',
       connectionTest: { status: 'idle' },
+      paths: getGithubPathConfig(),
+      onChangePath: vi.fn(),
+      onSavePath: vi.fn(),
       githubLogoUrl: '/icons/github.svg',
       onToggleSyncEnabled: () => {},
       onToggleAutoSyncEnabled: () => {},
@@ -314,10 +318,20 @@ describe('settings section definitions', () => {
     expect(branchInput).toBeTruthy();
     expect(branchInput?.className || '').toContain('webclipper-field');
     expect(branchInput?.className || '').toContain('tw-max-w-[180px]');
-    expect(document.querySelector('input[aria-label="AI Chats Folder"]')).toBeNull();
-    expect(document.querySelector('input[aria-label="Web Clipper Folder"]')).toBeNull();
-    expect(document.querySelector('input[aria-label="Video Scripts Folder"]')).toBeNull();
-    expect(document.body.textContent || '').not.toContain('GitHub Paths');
+    for (const [label, folder] of [
+      ['AI Chats Folder', 'AIChats'],
+      ['Web Clipper Folder', 'WebArticles'],
+      ['Video Scripts Folder', 'VideosScripts'],
+    ]) {
+      const note = document.querySelector(`input[aria-label="${label}"]`) as HTMLInputElement;
+      const attachment = document.querySelector(`input[aria-label="${label} · Attachment folder"]`) as HTMLInputElement;
+      expect(note.value).toBe(folder);
+      expect(attachment.value).toBe('');
+      expect(attachment.placeholder).toBe(folder);
+    }
+    const githubNote = document.querySelector('input[aria-label="AI Chats Folder"]')!;
+    act(() => githubNote.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true })));
+    expect(baseProps.onSavePath).toHaveBeenCalledWith('chatFolder');
     expect(document.body.textContent || '').not.toContain('Disconnect removes GitHub credentials');
     expect(document.body.textContent || '').not.toContain('To revoke authorization completely');
     expect(document.body.textContent || '').not.toContain('One-way output');
@@ -411,6 +425,9 @@ describe('settings section definitions', () => {
       appUrl: 'https://github.com/apps/syncnos',
       installUrl: 'https://github.com/apps/syncnos/installations/new',
       connectionTest: { status: 'uninitialized' },
+      paths: getGithubPathConfig(),
+      onChangePath: vi.fn(),
+      onSavePath: vi.fn(),
       githubLogoUrl: '/icons/github.svg',
       onToggleSyncEnabled: () => {},
       onToggleAutoSyncEnabled: () => {},

@@ -1,25 +1,37 @@
-export const DEFAULT_OBSIDIAN_ATTACHMENT_FOLDER = '.';
+export const MARKDOWN_PATH_FIELDS = [
+  'chatFolder',
+  'articleFolder',
+  'videoFolder',
+  'chatAttachmentFolder',
+  'articleAttachmentFolder',
+  'videoAttachmentFolder',
+] as const;
+
+export type MarkdownPathField = (typeof MARKDOWN_PATH_FIELDS)[number];
+export type MarkdownPathConfig = Record<MarkdownPathField, string>;
+
+export const DEFAULT_MARKDOWN_ATTACHMENT_FOLDER = '.';
 
 export function normalizeAttachmentFolder(input: unknown): string {
-  if (input != null && typeof input !== 'string') throw new Error('Obsidian attachment folder must be a string.');
+  if (input != null && typeof input !== 'string') throw new Error('Attachment folder must be a string.');
   const raw = String(input ?? '')
     .trim()
     .replace(/\\/g, '/');
-  if (!raw || raw === '.') return DEFAULT_OBSIDIAN_ATTACHMENT_FOLDER;
-  if (raw.startsWith('/')) throw new Error('Obsidian attachment folder must be relative to the vault root.');
+  if (!raw || raw === '.') return DEFAULT_MARKDOWN_ATTACHMENT_FOLDER;
+  if (raw.startsWith('/')) throw new Error('Attachment folder must be relative to the storage root.');
 
   const segments: string[] = [];
   for (const segment of raw.split('/')) {
     if (!segment || segment === '.') continue;
     if (segment === '..') {
-      if (!segments.length) throw new Error('Obsidian attachment folder escapes the vault.');
+      if (!segments.length) throw new Error('Attachment folder escapes the storage root.');
       segments.pop();
       continue;
     }
-    if (/[<>:"|?*\p{Cc}]/u.test(segment)) throw new Error('Obsidian attachment folder contains invalid characters.');
+    if (/[<>:"|?*\p{Cc}]/u.test(segment)) throw new Error('Attachment folder contains invalid characters.');
     segments.push(segment);
   }
-  return segments.join('/') || DEFAULT_OBSIDIAN_ATTACHMENT_FOLDER;
+  return segments.join('/') || DEFAULT_MARKDOWN_ATTACHMENT_FOLDER;
 }
 
 export function resolveAttachmentTarget(noteFilePath: string, folder: string, attachmentName: string) {

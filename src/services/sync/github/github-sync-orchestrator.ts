@@ -1,3 +1,4 @@
+import type { MarkdownPathConfig } from '@services/sync/shared/markdown-attachment-path';
 import type { GithubCleanupOutboxRecord } from '@platform/idb/github-cleanup-outbox-record';
 import { readGithubContinuity } from '@platform/idb/sync-mapping-record';
 import { GITHUB_CLEANUP_OUTBOX_BATCH_LIMIT } from '@services/sync/github/github-cleanup-outbox-store';
@@ -138,6 +139,7 @@ function buildContinuityAck(
   return {
     githubRemoteKey: draft.githubRemoteKey,
     githubManagedFiles: managedFiles,
+    githubOutputDirectories: draft.githubOutputDirectories,
     githubProjectionFingerprint: draft.githubProjectionFingerprint,
     githubLastSyncedAt: syncedAt,
   };
@@ -164,7 +166,7 @@ function successfulSameTargetOwnedPaths(mapping: any, remoteKey: string, convers
   const files = continuity.githubManagedFiles;
   if (!files || typeof files !== 'object' || Array.isArray(files)) return null;
   const ownedEntries = Object.entries(files).filter(([path, file]) =>
-    isGithubManagedPathOwnedByConversation(path, file.kind, conversation),
+    isGithubManagedPathOwnedByConversation(path, file.kind, conversation, continuity.githubOutputDirectories),
   );
   if (!ownedEntries.some(([, file]) => file.kind === 'markdown')) return null;
   return new Set(ownedEntries.map(([path]) => path));
@@ -212,6 +214,7 @@ export function createGithubSyncOrchestrator(services: GithubOrchestratorService
     mode: GithubSyncPlannerMode,
     preflight: GithubRepositoryPreflight,
     lifecycle: SyncJobLifecycle,
+    paths: MarkdownPathConfig,
   ): Promise<GithubSyncStagedRun> {
     const items: GithubSyncStagedItem[] = [];
 
@@ -247,6 +250,7 @@ export function createGithubSyncOrchestrator(services: GithubOrchestratorService
           comments,
           remoteKey: preflight.remoteKey,
           continuity: row.mapping || undefined,
+          paths,
           imageBatchLoader: services.loadImages,
           blobUploader: ({ content }) => services.createBlob({ repository: preflight.repository, content }),
         });
@@ -355,7 +359,7 @@ export function createGithubSyncOrchestrator(services: GithubOrchestratorService
       let staged: GithubSyncStagedRun;
       if (ids.length) {
         await lifecycle!.setRunStage('staging_projection');
-        staged = await stageResolved(ids, mode, preflight, lifecycle!);
+        staged = await stageResolved(ids, mode, preflight, lifecycle!, settings);
         await lifecycle!.setRunStage('cleaning_remote_files');
       } else {
         staged = {

@@ -3,6 +3,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 const chatgptImageMocks = vi.hoisted(() => ({ downloadChatgptImages: vi.fn() }));
 vi.mock('@services/integrations/chatgpt/api-image-assets', () => chatgptImageMocks);
 
+import { githubAssetIdentityPrefix } from '@services/sync/github/github-managed-path-ownership';
+import { getGithubPathConfig } from '@services/sync/github/settings-store';
 import { buildConversationBasename } from '@services/conversations/domain/file-naming';
 import { sha256Hex } from '@services/sync/github/github-content-hash';
 import { buildGithubMarkdownProjection } from '@services/sync/github/github-markdown-projection';
@@ -265,7 +267,7 @@ describe('github markdown projection', () => {
     });
 
     const hash = await sha256Hex(new Uint8Array([1, 2, 3]));
-    const relative = `${buildConversationBasename(current)}.assets/${hash}.png`;
+    const relative = `${githubAssetIdentityPrefix(current)}${hash}.png`;
     expect(projection.attachments).toEqual([
       {
         path: `AIChats/${relative}`,
@@ -354,7 +356,8 @@ describe('github markdown projection', () => {
     expect(uploader).not.toHaveBeenCalled();
     expect(unchanged.attachments[0]?.sha).toBe('b'.repeat(40));
     expect(renamed.attachments[0]?.sha).toBe('b'.repeat(40));
-    expect(renamed.attachments[0]?.path).not.toBe(oldPath);
+    expect(unchanged.attachments[0]?.path).not.toBe(oldPath);
+    expect(renamed.attachments[0]?.path).toBe(unchanged.attachments[0]?.path);
     expect(renamed.projectionFingerprint).not.toBe(unchanged.projectionFingerprint);
   });
 
@@ -438,6 +441,62 @@ describe('github markdown projection', () => {
     expect(uploader).toHaveBeenCalledTimes(1);
     expect(projection.attachments[0]?.sha).toBe('c'.repeat(40));
   });
+
+  it.each([
+    ['chat', 'chatFolder', 'chatAttachmentFolder'],
+    ['article', 'articleFolder', 'articleAttachmentFolder'],
+    ['video', 'videoFolder', 'videoAttachmentFolder'],
+  ] as const)(
+    'uses independently configured %s paths with root-relative shared attachments',
+    async (sourceType, noteField, assetField) => {
+      const current = conversation({ sourceType, title: '中文 (title)' });
+      const paths = getGithubPathConfig({ [noteField]: 'Notes/Deep space', [assetField]: 'Shared assets/图片' });
+      const bytes = [1, 2, 3];
+      const hash = await sha256Hex(new Uint8Array(bytes));
+      const asset = githubAssetIdentityPrefix(current) + hash + '.png';
+      const loader = batchLoaderFromAssets(new Map([[1, imageAsset(1, bytes)]]));
+      const uploader = vi.fn(async () => ({ sha: 'a'.repeat(40) }));
+      const projection = await buildGithubMarkdownProjection({
+        conversation: current,
+        messages: [
+          {
+            messageKey: sourceType === 'video' ? 'video_transcript' : sourceType === 'article' ? 'article_body' : 'm1',
+            sequence: 1,
+            role: sourceType === 'video' ? 'transcript' : 'assistant',
+            contentMarkdown: '![x](syncnos-asset://1)',
+          },
+        ],
+        paths,
+        imageBatchLoader: loader,
+        blobUploader: uploader,
+      });
+      expect(projection.markdownPath).toBe('Notes/Deep space/' + buildConversationBasename(current) + '.md');
+      expect(projection.outputDirectories).toEqual({ markdown: 'Notes/Deep space', asset: 'Shared assets/图片' });
+      expect(projection.attachments).toMatchObject([
+        {
+          path: 'Shared assets/图片/' + asset,
+          relativeTarget: '../../Shared%20assets/%E5%9B%BE%E7%89%87/' + asset,
+          contentHash: hash,
+        },
+      ]);
+      expect(projection.markdownText).toContain('![x](' + projection.attachments[0]!.relativeTarget + ')');
+      const other = await buildGithubMarkdownProjection({
+        conversation: { ...current, conversationKey: 'different' },
+        messages: [
+          {
+            messageKey: sourceType === 'video' ? 'video_transcript' : sourceType === 'article' ? 'article_body' : 'm1',
+            sequence: 1,
+            role: sourceType === 'video' ? 'transcript' : 'assistant',
+            contentMarkdown: '![x](syncnos-asset://1)',
+          },
+        ],
+        paths,
+        imageBatchLoader: loader,
+        blobUploader: uploader,
+      });
+      expect(other.attachments[0]?.path).not.toBe(projection.attachments[0]?.path);
+    },
+  );
 
   it('keeps unchanged attachment paths stable when other images are inserted or reordered', async () => {
     const assets = new Map([

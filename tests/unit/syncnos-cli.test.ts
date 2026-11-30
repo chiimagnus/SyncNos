@@ -1374,6 +1374,7 @@ describe('syncnos CLI instance selection', () => {
         }
         if (request.method === 'feishu.config.set') return { data: { auth: { clientSecretPresent: true } } };
         if (request.method === 'obsidian.config.set') return { data: { apiKeyPresent: true, apiKeyMasked: '***' } };
+        if (request.method === 'github.config.set') return { data: { chatAttachmentFolder: 'Shared assets' } };
         if (request.method === 'github.auth.poll') return { data: { state: 'pending', userCode: 'ABCD-EFGH' } };
         return null;
       },
@@ -1415,6 +1416,18 @@ describe('syncnos CLI instance selection', () => {
         params: { apiKey: 'obsidian-secret' },
       });
       expect(obsidianSecret.json.data).not.toHaveProperty('apiKey');
+
+      const githubPath = await run(
+        ['github', 'config', 'set', 'chat-attachment-folder', 'Shared assets'],
+        runtimeRoot,
+        homeDir,
+      );
+      expect(githubPath.exitCode).toBe(0);
+      expect(instance.requests.at(-1)).toEqual({
+        method: 'github.config.set',
+        params: { chatAttachmentFolder: 'Shared assets' },
+      });
+      expect(githubPath.json.data.chatAttachmentFolder).toBe('Shared assets');
 
       const githubPoll = await run(['github', 'auth', 'poll'], runtimeRoot, homeDir);
       expect(githubPoll.exitCode).toBe(0);

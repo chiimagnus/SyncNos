@@ -1,23 +1,35 @@
 import { storageGet, storageSet } from '@platform/storage/local';
+import {
+  MARKDOWN_PATH_FIELDS,
+  normalizeAttachmentFolder,
+  type MarkdownPathField,
+  type MarkdownPathConfig,
+} from '@services/sync/shared/markdown-attachment-path';
 import { hasAsciiControlCharacter } from '@platform/validation/ascii-control';
 
 export const GITHUB_STORAGE_KEYS = Object.freeze({
   repository: 'github_repository',
   branch: 'github_branch',
+  chatFolder: 'github_chat_folder',
+  articleFolder: 'github_article_folder',
+  videoFolder: 'github_video_folder',
+  chatAttachmentFolder: 'github_chat_attachment_folder',
+  articleAttachmentFolder: 'github_article_attachment_folder',
+  videoAttachmentFolder: 'github_video_attachment_folder',
 });
 
 export const GITHUB_DEFAULTS = Object.freeze({
   repository: '',
   branch: '',
+  chatFolder: 'AIChats',
+  articleFolder: 'WebArticles',
+  videoFolder: 'VideosScripts',
+  chatAttachmentFolder: '.',
+  articleAttachmentFolder: '.',
+  videoAttachmentFolder: '.',
 });
 
-export const GITHUB_OUTPUT_FOLDERS = Object.freeze({
-  chat: 'AIChats',
-  article: 'WebArticles',
-  video: 'VideosScripts',
-});
-
-export type GithubSettingsField = 'repository' | 'branch';
+export type GithubSettingsField = keyof typeof GITHUB_STORAGE_KEYS;
 
 export class GithubSettingsValidationError extends Error {
   readonly code = 'github_settings_invalid' as const;
@@ -94,17 +106,33 @@ export function encodeGithubBranchPath(branch: unknown): string {
     .join('/');
 }
 
-export type GithubSettings = {
-  repository: string;
-  branch: string;
-  defaults: typeof GITHUB_DEFAULTS;
-};
+export type GithubSettings = Record<GithubSettingsField, string> & { defaults: typeof GITHUB_DEFAULTS };
+
+export function normalizeGithubPath(field: MarkdownPathField, input: unknown): string {
+  try {
+    const folder = normalizeAttachmentFolder(requireString(input, field));
+    const normalized = folder === '.' && !field.endsWith('AttachmentFolder') ? GITHUB_DEFAULTS[field] : folder;
+    const segments = normalized.toLowerCase().split('/');
+    if (segments.includes('.git') || (segments[0] === '.github' && segments[1] === 'workflows')) invalid(field);
+    return normalized;
+  } catch (_error) {
+    return invalid(field);
+  }
+}
+
+export function getGithubPathConfig(value: Partial<Record<MarkdownPathField, unknown>> = {}): MarkdownPathConfig {
+  return Object.fromEntries(
+    MARKDOWN_PATH_FIELDS.map((field) => [field, normalizeGithubPath(field, value[field] ?? GITHUB_DEFAULTS[field])]),
+  ) as MarkdownPathConfig;
+}
 
 export async function getGithubSettings(): Promise<GithubSettings> {
   const values = await storageGet(Object.values(GITHUB_STORAGE_KEYS));
+  const paths = Object.fromEntries(MARKDOWN_PATH_FIELDS.map((field) => [field, values[GITHUB_STORAGE_KEYS[field]]]));
   return {
     repository: normalizeGithubRepository(values[GITHUB_STORAGE_KEYS.repository] ?? GITHUB_DEFAULTS.repository),
     branch: normalizeGithubBranch(values[GITHUB_STORAGE_KEYS.branch] ?? GITHUB_DEFAULTS.branch),
+    ...getGithubPathConfig(paths),
     defaults: GITHUB_DEFAULTS,
   };
 }
@@ -115,7 +143,9 @@ export async function saveGithubSettings(
   const payload: Record<string, unknown> = {};
   if (input.repository != null) payload[GITHUB_STORAGE_KEYS.repository] = normalizeGithubRepository(input.repository);
   if (input.branch != null) payload[GITHUB_STORAGE_KEYS.branch] = normalizeGithubBranch(input.branch);
-
+  for (const field of MARKDOWN_PATH_FIELDS) {
+    if (input[field] != null) payload[GITHUB_STORAGE_KEYS[field]] = normalizeGithubPath(field, input[field]);
+  }
   if (Object.keys(payload).length > 0) await storageSet(payload);
   return getGithubSettings();
 }

@@ -18,6 +18,7 @@ function projection(overrides: Partial<GithubMarkdownProjection> = {}): GithubMa
   const basename = buildConversationBasename(convo);
   return {
     markdownPath: `AIChats/${basename}.md`,
+    outputDirectories: { markdown: 'AIChats', asset: 'AIChats' },
     markdownText: '# body\n',
     markdownContentHash: markdownHash,
     attachments: [
@@ -193,6 +194,43 @@ describe('github sync planner', () => {
     });
 
     expect(plan.operations).not.toContainEqual({ type: 'delete', path });
+  });
+
+  it('moves scoped custom paths atomically and never cleans a same-name file outside the recorded scope', () => {
+    const basename = buildConversationBasename(convo);
+    const oldPath = `Old/Notes/${basename}.md`;
+    const oldAsset = `Old/Assets/chatgpt-${stableConversationId10(convo)}-${assetHash}.png`;
+    const foreign = `Unrelated/${basename}.md`;
+    const newPath = `New/Notes/${basename}.md`;
+    const newAsset = `New/Assets/chatgpt-${stableConversationId10(convo)}-${assetHash}.png`;
+    const p = projection({
+      markdownPath: newPath,
+      outputDirectories: { markdown: 'New/Notes', asset: 'New/Assets' },
+      attachments: [{ path: newAsset, relativeTarget: '../Assets/file.png', contentHash: assetHash, sha: assetSha }],
+    });
+    const plan = planGithubConversationSync({
+      conversation: convo,
+      remoteKey,
+      projection: p,
+      mode: 'incremental',
+      mapping: {
+        githubRemoteKey: remoteKey,
+        githubOutputDirectories: { markdown: 'Old/Notes', asset: 'Old/Assets' },
+        githubManagedFiles: {
+          [oldPath]: { kind: 'markdown', contentHash: markdownHash, sha: markdownSha },
+          [oldAsset]: { kind: 'asset', contentHash: assetHash, sha: assetSha },
+          [foreign]: { kind: 'markdown', contentHash: markdownHash, sha: markdownSha },
+        },
+      },
+    });
+    expect(plan.operations).toEqual([
+      { type: 'reuse', path: newPath, sha: markdownSha },
+      { type: 'reuse', path: newAsset, sha: assetSha },
+      { type: 'delete', path: oldPath },
+      { type: 'delete', path: oldAsset },
+    ]);
+    expect(plan.nextContinuity.githubOutputDirectories).toEqual(p.outputDirectories);
+    expect(plan.warnings).toContain('github_managed_path_ignored');
   });
 
   it('does not trust matching fingerprint when managed file hashes drift', () => {

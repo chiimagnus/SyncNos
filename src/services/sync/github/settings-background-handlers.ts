@@ -14,6 +14,7 @@ import {
   type GithubRepositoryPreflight,
 } from '@services/sync/github/github-repository-service';
 import {
+  GITHUB_STORAGE_KEYS,
   getGithubSettings,
   saveGithubSettings,
   type GithubSettings,
@@ -56,7 +57,7 @@ const DEFAULT_DEPS: GithubSettingsServiceDeps = {
   initializeRepository: initializeGithubRepository,
 };
 
-const SETTINGS_FIELDS = new Set<GithubSettingsField>(['repository', 'branch']);
+const SETTINGS_FIELDS = new Set<GithubSettingsField>(Object.keys(GITHUB_STORAGE_KEYS) as GithubSettingsField[]);
 
 function safeString(value: unknown): string {
   return typeof value === 'string' ? value.trim() : '';
@@ -88,15 +89,9 @@ function safeAuthDto(value: GithubSafeAuthSummary | unknown) {
 }
 
 function safeSettingsDto(value: GithubSettings | any) {
-  const defaults = value?.defaults || {};
-  return {
-    repository: safeString(value?.repository),
-    branch: safeString(value?.branch),
-    defaults: {
-      repository: safeString(defaults.repository),
-      branch: safeString(defaults.branch),
-    },
-  };
+  const fields = (source: any) =>
+    Object.fromEntries([...SETTINGS_FIELDS].map((field) => [field, safeString(source?.[field])]));
+  return { ...fields(value), defaults: fields(value?.defaults) };
 }
 
 function safeDiscoveryDto(value: GithubRepositoryDiscovery | any) {
@@ -252,10 +247,11 @@ export function registerGithubSettingsHandlers(router: AnyRouter, deps: GithubSe
       return router.err('github_settings_payload_invalid', { code: 'github_settings_payload_invalid' });
     }
     try {
-      const settings = await resolved.saveSettings({
-        ...(message.repository == null ? {} : { repository: message.repository }),
-        ...(message.branch == null ? {} : { branch: message.branch }),
-      });
+      const settings = await resolved.saveSettings(
+        Object.fromEntries(
+          [...SETTINGS_FIELDS].filter((field) => message[field] != null).map((field) => [field, message[field]]),
+        ),
+      );
       return router.ok({ settings: safeSettingsDto(settings) });
     } catch (error) {
       return safeErrorResponse(router, error, 'github_settings_save_failed');

@@ -292,7 +292,7 @@ describe('obsidian-sync-orchestrator', () => {
         chatAttachmentFolder: 'Other',
         videoAttachmentFolder: '../outside',
       }),
-    ).rejects.toThrow('escapes the vault');
+    ).rejects.toThrow('escapes the storage root');
     expect(store.obsidian_api_base_url).toBeUndefined();
     expect(store.obsidian_chat_attachment_folder).toBe('photos');
   });
@@ -406,7 +406,7 @@ describe('obsidian-sync-orchestrator', () => {
     store[`obsidian_${sourceType === 'article' ? 'article' : 'chat'}_attachment_folder`] = '../../outside';
     const result = await orch.syncConversations({ conversationIds: [1] });
     expect(result.results[0].ok).toBe(false);
-    expect(result.results[0].error).toContain('escapes the vault');
+    expect(result.results[0].error).toContain('escapes the storage root');
     expect(methods).not.toContain('PUT');
     expect(backgroundStorageMocks.recordObsidianRemoteWrite).not.toHaveBeenCalled();
     expect(imageCacheMocks.getImageCacheAssetsByIds).not.toHaveBeenCalled();

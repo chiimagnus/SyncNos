@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { normalizeAttachmentFolder, resolveAttachmentTarget } from '@services/sync/obsidian/obsidian-attachment-path';
+import { normalizeAttachmentFolder, resolveAttachmentTarget } from '@services/sync/shared/markdown-attachment-path';
 
 describe('obsidian-attachment-path', () => {
   it.each([
@@ -51,7 +51,9 @@ describe('obsidian-attachment-path', () => {
   });
 
   it('rejects paths that would escape the vault before any write', () => {
-    expect(() => resolveAttachmentTarget('Chats/note.md', '../../outside', 'a.png')).toThrow('escapes the vault');
-    expect(() => resolveAttachmentTarget('note.md', '../outside', 'a.png')).toThrow('escapes the vault');
+    expect(() => resolveAttachmentTarget('Chats/note.md', '../../outside', 'a.png')).toThrow(
+      'escapes the storage root',
+    );
+    expect(() => resolveAttachmentTarget('note.md', '../outside', 'a.png')).toThrow('escapes the storage root');
   });
 });

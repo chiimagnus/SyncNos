@@ -20,12 +20,14 @@ type GithubDeleteResolution =
   | { path: string; status: 'absent' }
   | { path: string; status: 'failure' };
 
-type GithubOwnedDeleteResolution = {
+type GithubTreeResolution = {
   operations: GithubStagedOperation[];
   deletes: GithubDeleteResolution[];
 };
 
 type GithubGitTransportErrorCode =
+  | 'github_git_path_conflict'
+  | 'github_git_tree_read_failed'
   | 'github_git_path_invalid'
   | 'github_git_branch_invalid'
   | 'github_git_sha_invalid'
@@ -90,8 +92,13 @@ export function validateGithubGitPath(value: unknown): string {
 }
 
 export function validateGithubStagedOperations(operations: readonly GithubStagedOperation[]): GithubStagedOperation[] {
+  const paths = new Set(operations.map((operation) => validateGithubGitPath(operation.path)));
   return operations.map((operation) => {
-    const path = validateGithubGitPath(operation.path);
+    const path = operation.path;
+    const segments = path.split('/');
+    for (let i = 1; i < segments.length; i++) {
+      if (paths.has(segments.slice(0, i).join('/'))) throw new GithubGitTransportError('github_git_path_conflict');
+    }
     return operation.type === 'reuse'
       ? { ...operation, path, sha: requireGitSha(operation.sha) }
       : { ...operation, path };
@@ -113,10 +120,10 @@ function parseTree(value: unknown): ParsedTree | null {
   return entries;
 }
 
-export async function resolveOwnedGithubDeletes(
+export async function resolveGithubTreeOperations(
   input: { repository: string; treeSha: string; operations: readonly GithubStagedOperation[] },
   api: GithubApiReader = githubApiClient,
-): Promise<GithubOwnedDeleteResolution> {
+): Promise<GithubTreeResolution> {
   const repository = normalizeGithubRepository(input.repository);
   if (!repository) throw new GithubGitTransportError('github_git_path_invalid');
   const encodedRepository = encodeGithubRepositoryPath(repository);
@@ -137,21 +144,29 @@ export async function resolveOwnedGithubDeletes(
     }
   }
 
-  async function resolveDelete(path: string): Promise<GithubDeleteResolution> {
+  async function resolvePath(path: string, deleting: boolean): Promise<GithubDeleteResolution> {
     const segments = path.split('/');
     let currentTreeSha = rootTreeSha;
     for (let index = 0; index < segments.length; index += 1) {
       const tree = await getTree(currentTreeSha);
-      if (!tree) return { path, status: 'failure' };
+      if (!tree) {
+        if (!deleting) throw new GithubGitTransportError('github_git_tree_read_failed');
+        return { path, status: 'failure' };
+      }
       const entry = tree.get(segments[index]);
       if (!entry) return { path, status: 'absent' };
       const final = index === segments.length - 1;
       if (final) {
-        if (entry.type !== 'blob') return { path, status: 'failure' };
+        if (entry.type !== 'blob') {
+          if (!deleting) throw new GithubGitTransportError('github_git_path_conflict');
+          return { path, status: 'failure' };
+        }
         return { path, status: 'present' };
       }
-      if (entry.type === 'blob') return { path, status: 'absent' };
-      if (entry.type !== 'tree') return { path, status: 'failure' };
+      if (entry.type !== 'tree') {
+        if (!deleting) throw new GithubGitTransportError('github_git_path_conflict');
+        return { path, status: entry.type === 'blob' ? 'absent' : 'failure' };
+      }
       currentTreeSha = entry.sha;
     }
     return { path, status: 'failure' };
@@ -161,10 +176,11 @@ export async function resolveOwnedGithubDeletes(
   const kept: GithubStagedOperation[] = [];
   for (const operation of operations) {
     if (operation.type !== 'delete') {
+      await resolvePath(operation.path, false);
       kept.push(operation);
       continue;
     }
-    const resolution = await resolveDelete(operation.path);
+    const resolution = await resolvePath(operation.path, true);
     deletes.push(resolution);
     if (resolution.status === 'failure') return { operations: [], deletes };
     if (resolution.status === 'present') kept.push(operation);
@@ -237,7 +253,7 @@ export async function commitGithubStagedOperationsOnce(
   const baseTreeSha = requireGitSha(input.treeSha);
   const operations = input.operations;
 
-  const deleteResolution = await resolveOwnedGithubDeletes({ repository, treeSha: baseTreeSha, operations }, api);
+  const deleteResolution = await resolveGithubTreeOperations({ repository, treeSha: baseTreeSha, operations }, api);
   if (deleteResolution.deletes.some((item) => item.status === 'failure')) {
     throw new GithubGitTransportError('github_git_delete_resolution_failed');
   }
