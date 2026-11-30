@@ -10,7 +10,10 @@ description: Find help when capture, sync, or shortcuts do not work.
 - **Auto-save did not run**: confirm the platform supports it and check **Settings → General → AI chats → Auto-save AI chats**.
 - **ChatGPT Advanced capture fails**: make sure you are signed in and are not viewing a shared link
   or temporary chat, then retry.
-- **Images are missing**: retry with **More → Cache images** in the item detail view.
+- **Images are missing**: retry remote images with **More → Cache images** in the detail view.
+  For missing uploads, see [Capture AI chats](/docs/en/capture-ai-chats/).
+- **Video subtitles are missing**: check whether subtitles are enabled in the player.
+  See [Capture videos](/docs/en/capture-videos/).
 
 ## A shortcut does not work
 
@@ -23,6 +26,8 @@ in your browser's extension shortcut settings.
 Check the destination connection and permissions, then retry. Local content will not be deleted.
 See [Sync](/docs/en/sync/) for setup instructions.
 If Notion authorization fails or a destination page is missing, see [Notion](/docs/en/sync/notion/).
+For file path conflicts, see [Obsidian](/docs/en/sync/obsidian/#note-migration-and-conflicts)
+or [GitHub](/docs/en/sync/github/#file-migration-and-conflicts).
 
 ## Updates and feedback
 

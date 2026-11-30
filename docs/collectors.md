@@ -1,6 +1,6 @@
-# AI Collector 维护契约
+# 采集维护契约
 
-本页是 AI 对话 collector 的长期维护规范。具体 selector、DOM class、route pattern 和当前测试
+本页维护 AI 对话与视频采集的长期约束。具体 selector、DOM class、route pattern 和当前测试
 fixture 以各 provider 源码与测试为准，不在文档重复镜像。
 
 ## 分层
@@ -196,24 +196,39 @@ GitHub 内容哈希变化会产生更新；Notion 增量同步仅为新消息生
 - 会话和消息持久 key 只依赖 durable identity；
   key 规则升级、无关 query 或 host alias 变化不能把同一真实会话拆成第二条记录；
   持久 URL 只保留稳定会话地址；
-- 手动完整采集应确认逻辑顶部和底部，跨窗口累计稳定 message key，并恢复用户原滚动位置；
-  站点临时 DOM id 只能作为单次 sweep 内部 identity；
-- streaming、未解析 turn、身份变化、加载超时或滚动恢复失败都必须降低为 `partial`；
+- 手动完整采集应确认逻辑顶部和底部，跨窗口累计稳定 message key；
+  除上文 ChatGPT 单向扫描外，应恢复用户原滚动位置。站点临时 DOM id 只能作为单次 sweep 内部 identity；
+- streaming、未解析 turn、身份变化、加载超时或要求恢复滚动位置的站点恢复失败，都必须降低为 `partial`；
 - 只有 `complete` 可以覆盖历史；`partial` 只能安全 merge/append，不能删除当前窗口之外的旧消息；
 - 不能证明完整历史并不自动禁止 auto-save。只要当前窗口有稳定 identity 且持久化保持 partial-safe，
   就可以自动保存；否则保持 manual-only。
 
 数据恢复底线另见 [`storage.md`](storage.md)。
 
+## 视频字幕
+
+- 只读取当前播放器已选择的字幕；未初始化、明确关闭、无字幕与请求失败是不同状态。
+  Bilibili 按 BV/CID 和分 P 校验，YouTube 按视频 ID、语言、自动生成类型、翻译语言及轨道名称匹配。
+- 字幕响应归属网页生命周期，以请求自身身份索引，不能依赖请求发出时的地址栏 URL。
+  同一资源发出新请求后，迟到的旧响应不得生效。保留有限缓存，完整的大响应不截断；
+  扩展重载后按当前轨道重新读取页面证据，不维护第二套转发缓存。
+- 拦截不得阻塞站点原始请求。Bilibili 缺少有效索引或字幕链接失效时，
+  按当前 BV/CID 有界重读索引；下载后复核播放器身份和轨道，不能把错误结果保存到另一分 P。
+- 字幕和章节的持久化保护见 [storage.md](storage.md#本地真源)。
+
+视频改动的真实验收覆盖字幕开关、手动/自动生成/翻译轨道、分 P 往返、页面导航、
+延迟或失败响应、扩展重载以及长字幕持久化；对照实际保存结果，不以播放器显示或请求成功代替验收。
+
 ## 验证
 
-每次 provider 维护至少包括：
+每次 AI 对话 provider 维护至少包括：
 
 - 对应 collector / markdown 定向测试；
 - 涉及虚拟历史时运行 capture-integrity 与 virtualized-sweep 测试；
 - 涉及图片/附件时运行相应 smoke；
 - 按 [`ai-chat-testing.md`](ai-chat-testing.md) 用统一提示词真实走通受影响的当前站点路径；
-- review 前按 [`CONTRIBUTING.md`](CONTRIBUTING.md) 运行相称 gate。
+
+所有采集改动在 review 前按 [`CONTRIBUTING.md`](CONTRIBUTING.md) 运行相称 gate。
 
 架构测试必须持续阻止 provider→provider 直接 import。若确有跨站通用逻辑，先提炼为无站点语义 shared，
 再由各 provider 独立调用。

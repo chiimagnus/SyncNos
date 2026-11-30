@@ -122,7 +122,7 @@
                 "name": "能保存哪些内容？",
                 "acceptedAnswer": {
                   "@type": "Answer",
-                  "text": "可以保存 ChatGPT、Gemini、Google AI Studio、DeepSeek、Kimi、豆包、元宝、Poe、Notion AI 与 z.ai 的 AI 对话；网页正文；以及 YouTube / Bilibili 的视频字幕。ChatGPT 与 Google AI Studio 使用手动完整采集。"
+                  "text": "可以保存受支持的 AI 对话、网页正文及 YouTube / Bilibili 当前选中的字幕。ChatGPT、Google AI Studio 与 Grok 仅支持手动采集。"
                 }
               },
               {
@@ -218,10 +218,10 @@
             <span class="tag num-lead">01</span>
             <h3 data-en="AI conversations">AI 对话</h3>
             <p
-              data-en="ChatGPT, Gemini, Google AI Studio, DeepSeek, Kimi, Doubao, Yuanbao, Poe, Notion AI and z.ai; ChatGPT and Google AI Studio use explicit complete capture; other supported sites can auto-save when enabled"
+              data-en="Supports ChatGPT, Claude, Gemini, Google AI Studio, DeepSeek, Kimi, Doubao, Yuanbao, Poe, Notion AI, z.ai and Grok. ChatGPT, Google AI Studio and Grok are manual-only; other supported sites can auto-save when enabled"
             >
-              支持 ChatGPT、Gemini、Google AI Studio、DeepSeek、Kimi、豆包、元宝、Poe、Notion AI 与 z.ai；ChatGPT 与
-              Google AI Studio 使用手动完整采集，其余支持站点可按设置自动保存
+              支持 ChatGPT、Claude、Gemini、Google AI Studio、DeepSeek、Kimi、豆包、元宝、Poe、Notion AI、z.ai 和 Grok；
+              ChatGPT、Google AI Studio 与 Grok 仅支持手动采集，其余支持站点可按设置自动保存
             </p>
           </div>
           <ol class="numlist">
@@ -240,8 +240,8 @@
               <span class="num">03</span>
               <div class="num-body">
                 <h3 data-en="Video transcripts">视频字幕</h3>
-                <p data-en="Captures subtitles from YouTube and Bilibili, with complete timestamps">
-                  抓取 YouTube、Bilibili 的字幕，完整保留时间戳
+                <p data-en="Captures the selected YouTube or Bilibili subtitle track with timestamps">
+                  保存 YouTube、Bilibili 当前选中的字幕及时间戳
                 </p>
               </div>
             </li>
@@ -283,9 +283,9 @@
               <img class="ico" src="assets/obsidian.svg" alt="Obsidian" />
               <h3>Obsidian</h3>
               <p
-                data-en="Writes directly into your vault via the Local REST API on the same computer, without sending content over the internet"
+                data-en="Save Markdown to your local vault via Local REST API, with configurable folders and domain grouping"
               >
-                通过同一台电脑上的 Local REST API 直接写入本地 vault，内容不经过互联网
+                通过 Local REST API 写入本地笔记库，支持自定义目录与域名分类
               </p>
             </div>
             <div class="dest reveal" data-d="2">
@@ -298,14 +298,16 @@
             <div class="dest reveal" data-d="3">
               <img class="ico ico-invert" src="assets/github.svg" alt="GitHub" />
               <h3>GitHub</h3>
-              <p data-en="Sync Markdown into a repository and branch you choose, with incremental updates">
-                将 Markdown 同步到你选择的仓库与分支，并支持增量更新
+              <p
+                data-en="Sync Markdown to your chosen repository and branch, with configurable folders, domain grouping, and incremental updates"
+              >
+                将 Markdown 同步到指定仓库与分支，支持自定义目录、域名分类和增量更新
               </p>
             </div>
           </div>
         </div>
-        <p class="note reveal" data-en="Or export to Markdown or Zip at any time and take everything with you">
-          也可随时导出 Markdown 或 Zip 备份，完整带走
+        <p class="note reveal" data-en="Export Markdown or JSON files, or create a restorable backup">
+          也可导出 Markdown 或 JSON 文件，或创建可恢复的备份
         </p>
       </div>
     </section>

@@ -32,7 +32,8 @@ Content is saved in the browser first, then optionally synced to Notion, Obsidia
 - Save readable web articles, content images, and YouTube / Bilibili subtitles and page metadata
 - Search, read, highlight, comment, narrate, and view insights from the local library
 - Use `$` in supported AI editors to search and insert local content
-- Manually or automatically sync to Notion, Obsidian, Feishu, and GitHub
+- Manually or automatically sync to Notion, Obsidian, Feishu, and GitHub; Obsidian and GitHub
+  support custom Markdown folders and domain grouping
 - Export Markdown / JSON or create a restorable Backup
 
 See the [user docs](https://chiimagnus.github.io/SyncNos/docs/en/) for behavior and limitations.

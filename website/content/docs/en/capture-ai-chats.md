@@ -24,8 +24,11 @@ previously saved history. Keep long Grok conversations in the foreground and wai
 for the reply to finish before capturing.
 Some Notion AI attachment details may be unavailable.
 
-Control image caching under **Settings → General → Image caching → Auto-cache AI chat images**.
+Control remote image caching under **Settings → General → Image caching → Auto-cache AI chat images**.
 Disabling it does not prevent text from being saved.
+User uploads and AI-generated images readable in the page are also conversation content; tool screenshots are not.
+If a ChatGPT upload is missing, keep the original conversation open and capture again.
+For remote images, retry using **More → Cache images** in the detail view.
 
 ## ChatGPT Advanced capture
 

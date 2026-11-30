@@ -24,4 +24,5 @@ syncnos doctor
 - [中文 Skill](https://github.com/chiimagnus/SyncNos/tree/main/skills/syncnos-zh)
 - [English Skill](https://github.com/chiimagnus/SyncNos/tree/main/skills/syncnos)
 
-安装到 AI Agent 的 Skills 目录即可。命令和连接诊断以本机 `syncnos` CLI 为准。
+安装到 AI Agent 的 Skills 目录即可。使用 `syncnos --help` 查看当前命令，连接问题用 `syncnos doctor`。
+文件输出规则见[导出与备份](/docs/export-backup/)，目录配置见[同步概览](/docs/sync/)。

@@ -13,23 +13,20 @@ description: Sync SyncNos content as Markdown into a GitHub repository.
 
 If an empty repository is not initialized yet, use **Initialize repository** first.
 
-## Output folders
+## Folders
 
-Like Obsidian, GitHub lets you configure separate note and attachment folders for AI chats, web clips,
-and video transcripts. The default note folders are `AIChats`, `WebArticles`, and `VideosScripts`.
-Leave an attachment folder empty or enter `.` to save images beside the note.
+Open **Folders** in Settings and follow [Markdown folders](/docs/en/sync/#markdown-folders)
+to configure notes, attachments, and domain grouping.
 
-Paths are relative to the repository root and may be nested. For example, use `Notes/AIChats` for notes
-and `SyncNos-Assets` for attachments. Set the same attachment folder for all three content types to share it.
-Image links use relative paths automatically. The next sync of an item migrates its recorded managed files
-within the same repository and branch, including images in the previous `.assets` layout. Local mappings
-advance only after a successful commit; saving settings does not immediately migrate the entire repository.
+## File migration and conflicts
 
-Enable **Group by domain** (off by default) to save notes such as `AI/chatgpt.com/example.md`.
-The source hostname keeps meaningful subdomains but drops `www.`; unusable hostnames leave the original folder unchanged.
-Attachments beside notes follow them, while custom attachment folders stay unchanged.
-Changing the switch migrates managed files on the next sync of each item.
-If a new path already contains different content, migration stops and keeps the original files and mapping.
+Within the same repository and branch, the next sync moves recorded managed notes and attachments,
+including images in the previous `.assets` layout. Local sync records advance only after a successful commit.
+Files in another repository or branch are not moved or deleted automatically.
+
+If a new path already contains different content or conflicts with a directory, sync refuses the commit
+and preserves the old files. Inspect the conflict and choose an unused folder or safely move the conflicting file before retrying.
+Previously managed files can still be updated; back up manual edits before syncing again.
 
 ## Sync and disconnect
 

@@ -19,7 +19,8 @@
 | Notion schema / managed section 异常 | 不要新增重复字段或把读取失败当作“未找到”；按真实不兼容或远端失败处理。 |
 | ChatGPT Advanced 失败 | 查看 `chatgpt_api_*` 错误码及 HTTP 状态：先确认登录、正式会话和连接；分页中断后旧页可能已保存。结构不确定时按 partial-safe 处理，不静默回退 DOM；采集规则见 [`collectors.md`](collectors.md#chatgpt-手动采集)。 |
 | 正文已保存但图片缺失 | 检查图片设置、resolver、anti-hotlink 与 warning；图片失败不改变正文成功状态。 |
-| Video 字幕未保存 | 只采集当前视频、分 P 和播放器开启的字幕。播放器或字幕响应未就绪时短暂等待；超时、请求失败或身份不一致时提示字幕获取失败，不清除已有字幕。关闭字幕时仅更新视频信息/章节。分 P 或旧字幕链接缺少有效索引时按 BV/CID 重新读取；若升级前已打开页面，先刷新视频页面。 |
+| Video 字幕未保存 | 检查播放器身份与轨道、请求响应和 `subtitleStatus`；不能将未就绪误判为关闭。升级前已打开的页面先刷新；采集契约见 [collectors.md](collectors.md#视频字幕)。 |
+| Markdown 同步路径冲突 | 确认旧笔记身份、当前目录和目标文件归属；不要通过放宽归属校验强制覆盖。见 [storage.md](storage.md#markdown-同步与迁移)。 |
 | `syncnos doctor` 报错 | 按 `error.code` 检查 installation health、浏览器在线状态、权限或版本；不要猜。 |
 | 评论无法定位 | 检查 `resolveCommentAnchor()` reason、候选 root 和 exact quote；不要增加模糊高亮。 |
 | 公式错位、重复或缺字 | 按 [`Markdown 与公式渲染`](markdown-rendering.md#排障与验证) 检查样式 root、隐藏 MathML 与扩展字体请求。 |

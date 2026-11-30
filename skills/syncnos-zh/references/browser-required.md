@@ -9,7 +9,7 @@ registration 健康但 `doctor` 仍为 `extension_unreachable` 时，用浏览�
 ## 网页上下文
 
 - 选区评论：在真实 HTTP(S) 文章页选择精确文本，通过 SyncNos 现有 in-page comments flow 创建根评论；不要手工构造 locator JSON。完成后可用 `comments list` read-back。
-- `capture`：先切换目标标签页，再核对浏览器实际活动标签页的 URL，确认一致才运行 `syncnos capture`。CDP `activate` 成功不等于后台选页正确；无法确认时不要抓取，也不要复制 collector DOM 逻辑。
+- `capture`：优先按 `SKILL.md` 显式指定 URL。依赖活动标签页时，切换后核对其实际 URL；CDP `activate` 成功不等于选页正确。无法确认时不要抓取，也不要复制 collector 逻辑。
 - `$` mention：先用 `mention search` / `mention build` 生成候选与插入文本；只有用户要求写入网页 composer 时才用浏览器能力插入，不复制站点 editor 逻辑。
 
 ## Provider 认证

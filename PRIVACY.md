@@ -1,6 +1,6 @@
 # Privacy Policy
 
-**Last Updated: 2026-11-25**
+**Last Updated: 2026-11-30**
 
 This policy covers SyncNos WebClipper on supported Chromium, Firefox-family, and Safari builds.
 
@@ -10,11 +10,11 @@ SyncNos saves captured content to browser-local storage before any optional sync
 External providers and exported files are derived copies.
 
 Depending on the feature you use, SyncNos may read page data needed for capture, including AI
-conversation messages, article text and metadata, supported video-page metadata and already-loaded
-transcripts, image URLs, and text selections used for article comments.
+conversation messages, article text and metadata, supported video-page metadata and subtitle
+responses, image URLs, and text selections used for article comments.
 
-Supported non-virtualized AI sites can auto-save when AI auto-save is enabled. ChatGPT and
-Google AI Studio require manual capture. Article and Video capture are manually initiated.
+Supported AI sites can auto-save when enabled. ChatGPT, Google AI Studio, and Grok require
+manual capture. Article and video capture are manually initiated.
 
 ## Local data, exports, and backups
 
@@ -81,6 +81,14 @@ visual execution artifacts are not stored as conversation images.
 ChatGPT session cookies and access tokens are used only at runtime. SyncNos does not persist
 those authentication values, transient signed image download URLs, or raw backend responses
 in captured messages, browser local storage, or Backup ZIP files.
+
+### Video capture
+
+On supported video pages, SyncNos can read subtitle-related responses in page memory.
+It saves video metadata and subtitles only when you request capture.
+For Bilibili, capture may request the current video's subtitle index using the browser session
+and retrieve the selected subtitle file from Bilibili's CDN without credentials.
+Raw responses are not persisted as captured content; no audio or video files are downloaded.
 
 ### Notion
 
@@ -159,8 +167,8 @@ Executable Extension code is packaged with SyncNos; the Extension does not downl
 remote code.
 
 We do not sell your data. Data is sent to third parties only when required by a feature you
-configure or invoke, such as a sync provider, OAuth exchange service, image host, or your local
-Obsidian service.
+configure or invoke, such as a sync provider, OAuth exchange service, image or subtitle host,
+or your local Obsidian service.
 
 ## Contact
 

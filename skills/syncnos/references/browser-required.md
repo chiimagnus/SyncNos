@@ -9,7 +9,7 @@ When registration is healthy but `doctor` still reports `extension_unreachable`,
 ## Live page context
 
 - Selection comments: select the exact text on the real HTTP(S) article page and create the root comment through SyncNos's existing in-page comments flow. Do not construct locator JSON manually. Read back with `comments list` if needed.
-- `capture`: activate the intended tab, then verify the browser-reported active tab URL before running `syncnos capture`. CDP target activation alone is not proof; do not capture if the tab identity is uncertain or reimplement collector DOM logic.
+- `capture`: prefer explicit URL selection as described in `SKILL.md`. When relying on the active tab, verify its actual URL after activation; CDP target activation alone is not proof. Do not capture an uncertain tab or reimplement collector logic.
 - `$` mention: use `mention search` / `mention build` to produce the candidate and insertion text. Use browser automation only when the user actually asked to insert it into a webpage composer; do not copy site editor logic into the Skill.
 
 ## Provider authentication
