@@ -60,6 +60,7 @@ describe('video transcript isolated bridge', () => {
       url: 'https://api.bilibili.com/x/player/wbi/v2?cid=current',
       pageUrl: location.href,
       bodyText: '{"code":0}',
+      requestSequence: 1,
     });
     dispatch({
       __syncnos: true,
@@ -67,6 +68,7 @@ describe('video transcript isolated bridge', () => {
       url: 'https://aisubtitle.hdslb.com/bfs/ai_subtitle/current.json',
       pageUrl: location.href,
       bodyText: '{"body":[]}',
+      requestSequence: 1,
     });
     dispatch({
       __syncnos: true,
@@ -74,12 +76,14 @@ describe('video transcript isolated bridge', () => {
       url: 'https://evil.example/?next=https://www.youtube.com/api/timedtext',
       pageUrl: location.href,
       bodyText: 'evil',
+      requestSequence: 1,
     });
     dispatch({
       __syncnos: true,
       type: 'SYNCNOS_VIDEO_INTERCEPTED',
       url: 'https://api.bilibili.com/x/player/wbi/v2?cid=no-page',
       bodyText: '{"code":0}',
+      requestSequence: 1,
     });
 
     expect((globalThis as any)[STORE_KEY]).toEqual({
@@ -88,48 +92,40 @@ describe('video transcript isolated bridge', () => {
           url: 'https://api.bilibili.com/x/player/wbi/v2?cid=current',
           pageUrl: location.href,
           bodyText: '{"code":0}',
+          requestSequence: 1,
         },
       ],
     });
   });
 
-  it('keeps only the latest response for each endpoint kind', async () => {
+  it('keeps the newest request for the current page even when earlier requests finish later', async () => {
     const config = await loadBridge();
     config.main();
-
-    dispatch({
-      __syncnos: true,
-      type: 'SYNCNOS_VIDEO_INTERCEPTED',
-      url: 'https://api.bilibili.com/x/player/wbi/v2?cid=old',
-      pageUrl: location.href,
-      bodyText: 'old-player',
-    });
-    dispatch({
-      __syncnos: true,
-      type: 'SYNCNOS_VIDEO_INTERCEPTED',
-      url: 'https://api.bilibili.com/x/player/wbi/v2?cid=new',
-      pageUrl: location.href,
-      bodyText: 'new-player',
-    });
-    dispatch({
-      __syncnos: true,
-      type: 'SYNCNOS_VIDEO_INTERCEPTED',
-      url: 'https://www.youtube.com/api/timedtext?v=current&lang=en',
-      pageUrl: 'https://www.youtube.com/watch?v=current',
-      bodyText: 'youtube',
-    });
-
+    const send = (pageUrl: string, cid: string, requestSequence: number, bodyText: string) =>
+      dispatch({
+        __syncnos: true,
+        type: 'SYNCNOS_VIDEO_INTERCEPTED',
+        url: 'https://api.bilibili.com/x/player/wbi/v2?cid=' + cid,
+        pageUrl,
+        requestSequence,
+        bodyText,
+      });
+    const first = location.href;
+    const next = 'https://www.bilibili.com/video/BV1CCCCCCCCC/';
+    send(first, '1', 1, 'old-player');
+    dom.reconfigure({ url: next });
+    send(next, '2', 3, 'current');
+    send(next, '2', 2, 'late-older');
+    send(first, '1', 4, 'wrong-page');
     expect((globalThis as any)[STORE_KEY].responses).toEqual([
       {
-        url: 'https://api.bilibili.com/x/player/wbi/v2?cid=new',
-        pageUrl: location.href,
-        bodyText: 'new-player',
-      },
-      {
-        url: 'https://www.youtube.com/api/timedtext?v=current&lang=en',
-        pageUrl: 'https://www.youtube.com/watch?v=current',
-        bodyText: 'youtube',
+        url: 'https://api.bilibili.com/x/player/wbi/v2?cid=2',
+        pageUrl: next,
+        bodyText: 'current',
+        requestSequence: 3,
       },
     ]);
+    send(next, '2', 5, '');
+    expect((globalThis as any)[STORE_KEY].responses[0]).toMatchObject({ bodyText: '', requestSequence: 5 });
   });
 });

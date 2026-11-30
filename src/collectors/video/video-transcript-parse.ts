@@ -213,8 +213,8 @@ export function parseBilibiliPlayerStateJson(text: string): BilibiliPlayerState 
       : null;
 
     return {
-      chapters,
-      subtitleTracks,
+      chapters: chapters?.length === 0 && json.data.view_points.length > 0 ? null : chapters,
+      subtitleTracks: subtitleTracks?.length === 0 && subtitle.subtitles.length > 0 ? null : subtitleTracks,
     };
   } catch (_error) {
     return null;

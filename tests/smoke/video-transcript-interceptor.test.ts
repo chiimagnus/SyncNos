@@ -58,7 +58,7 @@ describe('video transcript main-world interceptor', () => {
     ]);
   });
 
-  it('binds fetch responses to the page where the request started', async () => {
+  it('discards a late fetch response after navigation', async () => {
     const pageA = 'https://www.youtube.com/watch?v=A';
     const pageB = 'https://www.youtube.com/watch?v=B';
     installDom(pageA);
@@ -88,13 +88,7 @@ describe('video transcript main-world interceptor', () => {
     });
     await pending;
 
-    const posted = findPosted(postSpy, 'SYNCNOS_VIDEO_INTERCEPTED');
-    expect(posted).toHaveLength(1);
-    expect(posted[0]).toMatchObject({
-      url: 'https://www.youtube.com/api/timedtext?v=A',
-      pageUrl: pageA,
-      bodyText: '<transcript><text start="1" dur="1">A</text></transcript>',
-    });
+    expect(findPosted(postSpy, 'SYNCNOS_VIDEO_INTERCEPTED')).toEqual([]);
   });
 
   it('keeps XHR endpoint identity from open time and page identity from send time', async () => {
@@ -130,14 +124,14 @@ describe('video transcript main-world interceptor', () => {
     config.main();
 
     const xhr = new (globalThis as any).XMLHttpRequest();
-    xhr.open('GET', '/api/timedtext');
+    xhr.open('GET', '/api/timedtext?v=B');
     dom.reconfigure({ url: pageB });
     xhr.send();
 
     const posted = findPosted(postSpy, 'SYNCNOS_VIDEO_INTERCEPTED');
     expect(posted).toHaveLength(1);
     expect(posted[0]).toMatchObject({
-      url: 'https://www.youtube.com/api/timedtext',
+      url: 'https://www.youtube.com/api/timedtext?v=B',
       pageUrl: pageB,
       bodyText: JSON.stringify(xhr.response),
     });
@@ -223,7 +217,7 @@ describe('video transcript main-world interceptor', () => {
           thumbnailUrl: 'large',
         },
         dom: null,
-        activeSubtitleLanguage: '',
+        subtitleSelection: null,
       },
     });
   });
@@ -231,7 +225,7 @@ describe('video transcript main-world interceptor', () => {
   it('returns separate Bilibili state and DOM metadata candidates without mixing them', async () => {
     installDom(
       'https://www.bilibili.com/video/BV1STATE1234/?p=2&utm_source=test',
-      '<!doctype html><html><head><link rel="canonical" href="https://www.bilibili.com/video/BV1DOM123456/?p=2"></head><body><h1 class="video-title"></h1><a class="up-name"></a><div class="desc-info-text"></div><div class="bpx-player-ctrl-subtitle-language-item bpx-state-active" data-lan="ai-en">English</div></body></html>',
+      '<!doctype html><html><head><link rel="canonical" href="https://www.bilibili.com/video/BV1DOM123456/?p=2"></head><body><h1 class="video-title"></h1><a class="up-name"></a><div class="desc-info-text"></div><div class="bpx-player-ctrl-subtitle"><div class="bpx-player-ctrl-subtitle-language-item bpx-state-active" data-lan="ai-en">English</div></div></body></html>',
     );
     (window as any).__INITIAL_STATE__ = {
       videoData: {
@@ -241,8 +235,16 @@ describe('video transcript main-world interceptor', () => {
         desc: '',
         desc_v2: [{ raw_text: 'State line 1' }, { raw_text: 'State line 2' }],
         duration: 456,
+        pages: [
+          { page: 1, cid: 111, duration: 100 },
+          { page: 2, cid: 222, duration: 356 },
+        ],
         pic: 'https://example.com/state.jpg',
       },
+    };
+    (window as any).player = {
+      isInitialized: () => true,
+      getManifest: () => ({ bvid: 'BV1STATE1234', cid: 222, p: 2 }),
     };
     const title = document.querySelector('h1.video-title') as HTMLElement;
     const author = document.querySelector('a.up-name') as HTMLElement;
@@ -264,7 +266,8 @@ describe('video transcript main-world interceptor', () => {
       title: 'State title',
       author: 'State author',
       description: 'State line 1\nState line 2',
-      durationSeconds: 456,
+      bilibiliCid: '222',
+      durationSeconds: 356,
       thumbnailUrl: 'https://example.com/state.jpg',
     });
     expect(response.meta.dom).toEqual({
@@ -273,6 +276,104 @@ describe('video transcript main-world interceptor', () => {
       author: 'DOM author',
       description: 'DOM full description',
     });
-    expect(response.meta.activeSubtitleLanguage).toBe('ai-en');
+    expect(response.meta.subtitleSelection).toEqual({ state: 'on', language: 'ai-en' });
+  });
+  it('distinguishes the Bilibili not-ready menu from the original-subtitles off switch', async () => {
+    installDom(
+      'https://www.bilibili.com/video/BV1d4411i7KJ/',
+      '<div class="bpx-player-ctrl-subtitle"><div class="bpx-player-ctrl-translation-close-switch bpx-state-active">关闭</div></div>',
+    );
+    (window as any).__INITIAL_STATE__ = { videoData: { bvid: 'BV1d4411i7KJ', cid: 90389713 } };
+    let initialized = true;
+    let manifestCid = 90389713;
+    (window as any).player = {
+      isInitialized: () => initialized,
+      getManifest: () => ({ bvid: 'BV1d4411i7KJ', cid: manifestCid, p: 1 }),
+    };
+    vi.stubGlobal('fetch', undefined);
+    vi.stubGlobal('XMLHttpRequest', undefined);
+    const postSpy = vi.spyOn(window, 'postMessage').mockImplementation(() => undefined);
+    const config = await loadInterceptor();
+    config.main();
+    dispatchMetaRequest('pending');
+    expect(findPosted(postSpy, 'SYNCNOS_VIDEO_META_RESPONSE').at(-1).meta.subtitleSelection).toBeNull();
+    const control = document.querySelector('.bpx-player-ctrl-subtitle')!;
+    control.innerHTML += '<div class="bpx-player-ctrl-subtitle-close-switch bpx-state-active">关闭</div>';
+    dispatchMetaRequest('off');
+    expect(findPosted(postSpy, 'SYNCNOS_VIDEO_META_RESPONSE').at(-1).meta.subtitleSelection).toEqual({ state: 'off' });
+    control.innerHTML +=
+      '<div class="bpx-player-ctrl-subtitle-language-item bpx-state-active" data-lan="ai-zh">中文</div>';
+    dispatchMetaRequest('ambiguous');
+    expect(findPosted(postSpy, 'SYNCNOS_VIDEO_META_RESPONSE').at(-1).meta.subtitleSelection).toBeNull();
+    control.querySelector('.bpx-player-ctrl-subtitle-close-switch')!.classList.remove('bpx-state-active');
+    initialized = false;
+    dispatchMetaRequest('initializing');
+    expect(findPosted(postSpy, 'SYNCNOS_VIDEO_META_RESPONSE').at(-1).meta.subtitleSelection).toBeNull();
+    initialized = true;
+    manifestCid = 111;
+    dispatchMetaRequest('wrong-part');
+    expect(findPosted(postSpy, 'SYNCNOS_VIDEO_META_RESPONSE').at(-1).meta.subtitleSelection).toBeNull();
+    manifestCid = 90389713;
+    dispatchMetaRequest('on');
+    expect(findPosted(postSpy, 'SYNCNOS_VIDEO_META_RESPONSE').at(-1).meta.subtitleSelection).toEqual({
+      state: 'on',
+      language: 'ai-zh',
+    });
+  });
+
+  it('does not block the site fetch while reading a cloned response', async () => {
+    installDom('https://www.youtube.com/watch?v=current');
+    let finishBody!: (value: string) => void;
+    const response = {
+      url: 'https://www.youtube.com/api/timedtext?v=current&lang=en',
+      clone: () => ({
+        text: () =>
+          new Promise<string>((resolve) => {
+            finishBody = resolve;
+          }),
+      }),
+    };
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => response),
+    );
+    vi.stubGlobal('XMLHttpRequest', undefined);
+    const postSpy = vi.spyOn(window, 'postMessage').mockImplementation(() => undefined);
+    const config = await loadInterceptor();
+    config.main();
+    expect(await globalThis.fetch(response.url)).toBe(response);
+    expect(findPosted(postSpy, 'SYNCNOS_VIDEO_INTERCEPTED')).toEqual([]);
+    finishBody('caption');
+    await Promise.resolve();
+    expect(findPosted(postSpy, 'SYNCNOS_VIDEO_INTERCEPTED')[0]).toMatchObject({
+      bodyText: 'caption',
+      requestSequence: 1,
+    });
+  });
+
+  it('reads the YouTube current player identity and selected track after SPA navigation', async () => {
+    installDom(
+      'https://www.youtube.com/watch?v=new',
+      '<div id="movie_player"><button class="ytp-subtitles-button" aria-pressed="true"></button></div>',
+    );
+    (window as any).ytInitialPlayerResponse = { videoDetails: { videoId: 'old', title: 'Old title' } };
+    const player: any = document.querySelector('#movie_player');
+    player.getVideoData = () => ({ video_id: 'new', title: 'New title', author: 'Author' });
+    player.getDuration = () => 12;
+    player.getOption = () => ({ languageCode: 'en', kind: 'asr', translationLanguage: { languageCode: 'zh-Hans' } });
+    vi.stubGlobal('fetch', undefined);
+    vi.stubGlobal('XMLHttpRequest', undefined);
+    const postSpy = vi.spyOn(window, 'postMessage').mockImplementation(() => undefined);
+    const config = await loadInterceptor();
+    config.main();
+    dispatchMetaRequest('current');
+    expect(findPosted(postSpy, 'SYNCNOS_VIDEO_META_RESPONSE').at(-1).meta).toEqual({
+      state: { identityUrl: location.href, title: 'New title', author: 'Author', durationSeconds: 12 },
+      dom: null,
+      subtitleSelection: { state: 'on', language: 'en', automatic: true, translatedLanguage: 'zh-Hans', name: '' },
+    });
+    player.querySelector('button').setAttribute('aria-pressed', 'false');
+    dispatchMetaRequest('off');
+    expect(findPosted(postSpy, 'SYNCNOS_VIDEO_META_RESPONSE').at(-1).meta.subtitleSelection).toEqual({ state: 'off' });
   });
 });

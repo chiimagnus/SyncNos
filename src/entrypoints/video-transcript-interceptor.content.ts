@@ -3,6 +3,7 @@ import {
   classifyVideoResponseUrl,
   type VideoPageMetaCandidate,
   type VideoPageMetaCandidates,
+  type VideoSubtitleSelection,
 } from '@services/shared/video-capture';
 
 type InterceptedResponsePayload = {
@@ -11,6 +12,7 @@ type InterceptedResponsePayload = {
   url: string;
   pageUrl: string;
   bodyText: string;
+  requestSequence: number;
 };
 
 type MetaRequestPayload = {
@@ -51,6 +53,15 @@ function resolveAbsoluteUrl(raw: unknown): string {
 
 function postIntercept(payload: Omit<InterceptedResponsePayload, '__syncnos' | 'type'>) {
   try {
+    const current = canonicalizeVideoUrl(location.href);
+    if (canonicalizeVideoUrl(payload.pageUrl) !== current) return;
+    const params = new URL(payload.url).searchParams;
+    const kind = classifyVideoResponseUrl(payload.url);
+    if (kind === 'youtube-timedtext' && params.get('v') !== new URL(current).searchParams.get('v')) return;
+    if (kind === 'bilibili-player') {
+      const state = collectBilibiliStateCandidate();
+      if (state?.identityUrl === current && state.bilibiliCid && params.get('cid') !== state.bilibiliCid) return;
+    }
     window.postMessage(
       {
         __syncnos: true,
@@ -68,8 +79,23 @@ function collectYoutubeStateCandidate(): VideoPageMetaCandidate | null {
   try {
     const details: any = (window as any).ytInitialPlayerResponse?.videoDetails || null;
     const videoId = normalizeText(details?.videoId);
-    if (!videoId) return null;
-    const identityUrl = canonicalizeVideoUrl(`https://www.youtube.com/watch?v=${encodeURIComponent(videoId)}`);
+    const identityUrl = videoId
+      ? canonicalizeVideoUrl(`https://www.youtube.com/watch?v=${encodeURIComponent(videoId)}`)
+      : '';
+    if (identityUrl !== canonicalizeVideoUrl(location.href)) {
+      const player: any = document.querySelector('#movie_player');
+      const current = player?.getVideoData?.();
+      const currentId = normalizeText(current?.video_id);
+      if (!currentId) return null;
+      const currentIdentity = canonicalizeVideoUrl(`https://www.youtube.com/watch?v=${encodeURIComponent(currentId)}`);
+      if (currentIdentity !== canonicalizeVideoUrl(location.href)) return null;
+      return {
+        identityUrl: currentIdentity,
+        title: normalizeText(current?.title),
+        author: normalizeText(current?.author),
+        durationSeconds: normalizeDuration(player.getDuration?.()),
+      };
+    }
     if (!identityUrl) return null;
 
     const thumbs = Array.isArray(details?.thumbnail?.thumbnails) ? details.thumbnail.thumbnails : [];
@@ -107,6 +133,11 @@ function collectBilibiliStateCandidate(): VideoPageMetaCandidate | null {
     const identityUrl = bilibiliIdentityFromState(bvid);
     if (!identityUrl) return null;
 
+    const partNumber = Number(new URL(identityUrl).searchParams.get('p') || '1');
+    const pages = Array.isArray(videoData?.pages) ? videoData.pages : [];
+    const part = pages.find((item: any) => Number(item?.page) === partNumber);
+    const cid = normalizeText(part?.cid ?? (partNumber === 1 && pages.length === 0 ? videoData?.cid : null));
+
     const desc = normalizeText(videoData?.desc);
     const descV2 = Array.isArray(videoData?.desc_v2)
       ? videoData.desc_v2
@@ -117,10 +148,11 @@ function collectBilibiliStateCandidate(): VideoPageMetaCandidate | null {
 
     return {
       identityUrl,
+      ...(/^\d+$/.test(cid) ? { bilibiliCid: cid } : {}),
       title: normalizeText(videoData?.title),
       author: normalizeText(videoData?.owner?.name),
       description: desc || descV2,
-      durationSeconds: normalizeDuration(videoData?.duration),
+      durationSeconds: normalizeDuration(part?.duration ?? (pages.length <= 1 ? videoData?.duration : null)),
       thumbnailUrl: normalizeText(videoData?.pic),
     };
   } catch (_error) {
@@ -143,26 +175,79 @@ function collectBilibiliDomCandidate(): VideoPageMetaCandidate | null {
   }
 }
 
-function collectBilibiliActiveSubtitleLanguage(): string {
-  return normalizeText(
-    document.querySelector('.bpx-player-ctrl-subtitle-language-item.bpx-state-active')?.getAttribute('data-lan'),
-  );
+function collectBilibiliSubtitleSelection(candidate: VideoPageMetaCandidate | null): VideoSubtitleSelection {
+  try {
+    const player = (window as any).player;
+    const manifest = player?.getManifest?.();
+    if (
+      !candidate?.bilibiliCid ||
+      candidate.identityUrl !== canonicalizeVideoUrl(location.href) ||
+      player?.isInitialized?.() !== true ||
+      normalizeText(manifest?.cid) !== candidate.bilibiliCid ||
+      bilibiliIdentityFromState(normalizeText(manifest?.bvid)) !== candidate.identityUrl ||
+      Number(manifest?.p) !== Number(new URL(candidate.identityUrl).searchParams.get('p') || '1')
+    )
+      return null;
+    const control = document.querySelector('.bpx-player-ctrl-subtitle');
+    if (!control) return null;
+    const languages = Array.from(control.querySelectorAll('.bpx-player-ctrl-subtitle-language-item.bpx-state-active'))
+      .map((item) => normalizeText(item.getAttribute('data-lan')))
+      .filter(Boolean);
+    const off = !!control.querySelector('.bpx-player-ctrl-subtitle-close-switch.bpx-state-active');
+    if (off && languages.length === 0) return { state: 'off' };
+    if (!off && languages.length === 1) return { state: 'on', language: languages[0]! };
+    return null;
+  } catch (_error) {
+    return null;
+  }
+}
+
+function collectYoutubeSubtitleSelection(): VideoSubtitleSelection {
+  try {
+    const player: any = document.querySelector('#movie_player');
+    const id = normalizeText(player?.getVideoData?.()?.video_id);
+    if (
+      !id ||
+      canonicalizeVideoUrl(`https://www.youtube.com/watch?v=${encodeURIComponent(id)}`) !==
+        canonicalizeVideoUrl(location.href)
+    )
+      return null;
+    const button = player.querySelector('.ytp-subtitles-button');
+    const pressed = button?.getAttribute('aria-pressed');
+    if (pressed === 'false') return { state: 'off' };
+    if (pressed !== 'true') return null;
+    const track = player.getOption?.('captions', 'track');
+    const language = normalizeText(track?.languageCode);
+    if (!language) return null;
+    return {
+      state: 'on',
+      language,
+      automatic: track?.kind === 'asr',
+      translatedLanguage: normalizeText(track?.translationLanguage?.languageCode),
+      name: normalizeText(track?.name),
+    };
+  } catch (_error) {
+    return null;
+  }
 }
 
 function collectMetaForPage(): VideoPageMetaCandidates {
   const platform = detectSupportedVideoPagePlatform(location.href);
   if (platform === 'youtube') {
-    return { state: collectYoutubeStateCandidate(), dom: null, activeSubtitleLanguage: '' };
+    return { state: collectYoutubeStateCandidate(), dom: null, subtitleSelection: collectYoutubeSubtitleSelection() };
   }
   if (platform === 'bilibili') {
+    const state = collectBilibiliStateCandidate();
     return {
-      state: collectBilibiliStateCandidate(),
+      state,
       dom: collectBilibiliDomCandidate(),
-      activeSubtitleLanguage: collectBilibiliActiveSubtitleLanguage(),
+      subtitleSelection: collectBilibiliSubtitleSelection(state),
     };
   }
-  return { state: null, dom: null, activeSubtitleLanguage: '' };
+  return { state: null, dom: null, subtitleSelection: null };
 }
+
+let requestSequence = 0;
 
 function wrapFetch() {
   const original = (globalThis as any).fetch;
@@ -170,17 +255,20 @@ function wrapFetch() {
 
   (globalThis as any).fetch = async function (...args: any[]) {
     const pageUrl = String(location.href || '');
+    const sequence = ++requestSequence;
     const response = await original.apply(this, args);
     try {
       const url = resolveAbsoluteUrl(response?.url || args?.[0]);
       if (!classifyVideoResponseUrl(url)) return response;
       const cloned = response?.clone?.();
       if (!cloned || typeof cloned.text !== 'function') return response;
-      const bodyText = String(await cloned.text());
-      if (!bodyText) return response;
-      postIntercept({ url, pageUrl, bodyText });
+      void Promise.resolve(cloned.text())
+        .then((body) => {
+          postIntercept({ url, pageUrl, bodyText: String(body), requestSequence: sequence });
+        })
+        .catch(() => undefined);
     } catch (_error) {
-      // ignore
+      // Observing responses must not change the site's fetch result.
     }
     return response;
   };
@@ -222,13 +310,13 @@ function wrapXhr() {
       const url = String((this as any).__syncnos_url || '');
       if (classifyVideoResponseUrl(url)) {
         const pageUrl = String(location.href || '');
+        const sequence = ++requestSequence;
         this.addEventListener(
           'load',
           () => {
             try {
               const bodyText = readXhrBody(this);
-              if (!bodyText) return;
-              postIntercept({ url, pageUrl, bodyText });
+              postIntercept({ url, pageUrl, bodyText, requestSequence: sequence });
             } catch (_error) {
               // ignore
             }

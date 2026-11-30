@@ -9,8 +9,9 @@ description: Save subtitles and available metadata from YouTube and Bilibili wit
 2. Choose **Save video** in the popup.
 3. Open the video item in the [local library](/docs/en/library/).
 
-When subtitles are available, SyncNos keeps the transcript and timing. Videos can still be
-saved without subtitles. Descriptions and chapters are also kept when the page provides them.
+Turn on subtitles in the player to save the selected language and timing. SyncNos briefly waits for
+the player to be ready. If subtitles are off, absent, or unavailable, video information and available
+chapters can still be saved without clearing previously saved subtitles.
 
 SyncNos does not download the audio or video file itself.
 

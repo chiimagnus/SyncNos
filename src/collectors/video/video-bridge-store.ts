@@ -1,9 +1,10 @@
-import type { VideoPageMetaCandidates } from '@services/shared/video-capture';
+import type { VideoPageMetaCandidates, VideoSubtitleSelection } from '@services/shared/video-capture';
 
 type StoreResponse = {
   url: string;
   pageUrl: string;
   bodyText: string;
+  requestSequence: number;
 };
 
 type VideoTranscriptBridgeStore = {
@@ -35,6 +36,20 @@ function randomId(): string {
   return `${Date.now()}_${Math.random().toString(16).slice(2)}`;
 }
 
+function readSubtitleSelection(value: unknown): VideoSubtitleSelection {
+  if (!value || typeof value !== 'object') return null;
+  const selection = value as Record<string, unknown>;
+  if (selection.state === 'off') return { state: 'off' };
+  if (selection.state !== 'on' || typeof selection.language !== 'string' || !selection.language.trim()) return null;
+  return {
+    state: 'on',
+    language: selection.language.trim(),
+    ...(typeof selection.automatic === 'boolean' ? { automatic: selection.automatic } : {}),
+    ...(typeof selection.translatedLanguage === 'string' ? { translatedLanguage: selection.translatedLanguage } : {}),
+    ...(typeof selection.name === 'string' ? { name: selection.name } : {}),
+  };
+}
+
 export function requestVideoPageMeta(): Promise<VideoPageMetaCandidates | null> {
   const requestId = randomId();
 
@@ -60,7 +75,7 @@ export function requestVideoPageMeta(): Promise<VideoPageMetaCandidates | null> 
       finish({
         state: meta.state && typeof meta.state === 'object' ? meta.state : null,
         dom: meta.dom && typeof meta.dom === 'object' ? meta.dom : null,
-        activeSubtitleLanguage: String(meta.activeSubtitleLanguage || ''),
+        subtitleSelection: readSubtitleSelection(meta.subtitleSelection),
       });
     };
 

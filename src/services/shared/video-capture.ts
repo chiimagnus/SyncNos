@@ -8,6 +8,7 @@ export type VideoChapter = {
 
 export type VideoPageMetaCandidate = {
   identityUrl: string;
+  bilibiliCid?: string;
   title?: string;
   author?: string;
   description?: string;
@@ -15,10 +16,15 @@ export type VideoPageMetaCandidate = {
   thumbnailUrl?: string;
 };
 
+export type VideoSubtitleSelection =
+  | { state: 'off' }
+  | { state: 'on'; language: string; automatic?: boolean; translatedLanguage?: string; name?: string }
+  | null;
+
 export type VideoPageMetaCandidates = {
   state: VideoPageMetaCandidate | null;
   dom: VideoPageMetaCandidate | null;
-  activeSubtitleLanguage: string;
+  subtitleSelection: VideoSubtitleSelection;
 };
 
 export type VideoResponseKind = 'youtube-timedtext' | 'bilibili-player';

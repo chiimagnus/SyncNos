@@ -1,9 +1,11 @@
+import { canonicalizeVideoUrl } from '@services/url-cleaning/video-url';
 import { classifyVideoResponseUrl } from '@services/shared/video-capture';
 
 type StoreResponse = {
   url: string;
   pageUrl: string;
   bodyText: string;
+  requestSequence: number;
 };
 
 type VideoTranscriptBridgeStore = {
@@ -27,12 +29,23 @@ function pushResponse(store: VideoTranscriptBridgeStore, next: unknown) {
   const pageUrl = String(input.pageUrl || '').trim();
   const bodyText = String(input.bodyText || '');
   const kind = classifyVideoResponseUrl(url);
-  if (!kind || !pageUrl || !bodyText) return;
-
-  const response = { url, pageUrl, bodyText };
+  const requestSequence = Number(input.requestSequence);
+  const current = canonicalizeVideoUrl(location.href);
+  if (
+    !kind ||
+    !pageUrl ||
+    !current ||
+    canonicalizeVideoUrl(pageUrl) !== current ||
+    !Number.isSafeInteger(requestSequence) ||
+    requestSequence <= 0
+  )
+    return;
+  // Keep only responses from the current video, and do not let late completions overwrite a newer request.
+  store.responses = store.responses.filter((item) => canonicalizeVideoUrl(item.pageUrl) === current);
+  const response = { url, pageUrl, bodyText, requestSequence };
   const index = store.responses.findIndex((item) => classifyVideoResponseUrl(item.url) === kind);
-  if (index >= 0) store.responses[index] = response;
-  else store.responses.push(response);
+  if (index < 0) store.responses.push(response);
+  else if (store.responses[index]!.requestSequence < requestSequence) store.responses[index] = response;
 }
 
 export default defineContentScript({

@@ -16,10 +16,12 @@ function installDom(url: string, html = '<!doctype html><html><head></head><body
 }
 
 function setResponses(responses: any[]) {
-  (globalThis as any)[STORE_KEY] = { responses };
+  (globalThis as any)[STORE_KEY] = {
+    responses: responses.map((item, index) => ({ requestSequence: index + 1, ...item })),
+  };
 }
 
-function installMetaResponder(meta: any) {
+function installMetaResponder(meta: any | (() => any)) {
   vi.spyOn(window, 'postMessage').mockImplementation((data: any) => {
     if (data?.type !== 'SYNCNOS_VIDEO_META_REQUEST') return;
     window.dispatchEvent(
@@ -29,7 +31,7 @@ function installMetaResponder(meta: any) {
           __syncnos: true,
           type: 'SYNCNOS_VIDEO_META_RESPONSE',
           requestId: data.requestId,
-          meta,
+          meta: typeof meta === 'function' ? meta() : meta,
         },
       }),
     );
@@ -47,6 +49,17 @@ afterEach(() => {
   dom?.window.close();
 });
 
+async function extractAfterWait() {
+  vi.useFakeTimers();
+  try {
+    const pending = extractVideoTranscriptFromCurrentPage();
+    await vi.advanceTimersByTimeAsync(7_000);
+    return await pending;
+  } finally {
+    vi.useRealTimers();
+  }
+}
+
 describe('video transcript extraction', () => {
   it('uses only Bilibili player state bound to the current canonical page', async () => {
     const pageA = 'https://www.bilibili.com/video/BV1AAAAAAAAA/';
@@ -55,6 +68,7 @@ describe('video transcript extraction', () => {
     installMetaResponder({
       state: {
         identityUrl: pageB,
+        bilibiliCid: '2',
         title: 'B title',
         author: 'B author',
         description: 'B description',
@@ -62,16 +76,16 @@ describe('video transcript extraction', () => {
         thumbnailUrl: 'https://example.com/b.jpg',
       },
       dom: null,
-      activeSubtitleLanguage: '',
+      subtitleSelection: { state: 'off' },
     });
     setResponses([
       {
-        url: 'https://api.bilibili.com/x/player/wbi/v2?cid=a',
+        url: 'https://api.bilibili.com/x/player/wbi/v2?cid=1',
         pageUrl: pageA,
         bodyText: JSON.stringify({ code: 0, data: { view_points: [{ content: 'A chapter', from: 0, to: 10 }] } }),
       },
       {
-        url: 'https://api.bilibili.com/x/player/wbi/v2?cid=b',
+        url: 'https://api.bilibili.com/x/player/wbi/v2?cid=2',
         pageUrl: pageB,
         bodyText: JSON.stringify({ code: 0, data: { view_points: [{ content: 'B chapter', from: 0, to: 30 }] } }),
       },
@@ -95,6 +109,243 @@ describe('video transcript extraction', () => {
     });
   });
 
+  it('waits for the Bilibili player and subtitle track instead of treating a missing control as off', async () => {
+    const page = 'https://www.bilibili.com/video/BV1d4411i7KJ/';
+    installDom(page);
+    let ready = false;
+    let observed = 0;
+    installMetaResponder(() => {
+      observed++;
+      return {
+        state: { identityUrl: page, title: 'Video', bilibiliCid: '90389713' },
+        dom: null,
+        subtitleSelection: ready ? { state: 'on', language: 'ai-zh' } : null,
+      };
+    });
+    setResponses([]);
+    const fetchMock = vi.fn(async () => ({
+      ok: true,
+      text: async () => JSON.stringify({ body: [{ from: 5.94, to: 6.71, content: '字幕' }] }),
+    }));
+    vi.stubGlobal('fetch', fetchMock);
+    vi.useFakeTimers();
+    try {
+      const pending = extractVideoTranscriptFromCurrentPage();
+      await vi.advanceTimersByTimeAsync(150);
+      expect(fetchMock).not.toHaveBeenCalled();
+      ready = true;
+      // Language selection can become ready before its player API response arrives.
+      await vi.advanceTimersByTimeAsync(150);
+      expect(fetchMock).not.toHaveBeenCalled();
+      setResponses([
+        {
+          url: 'https://api.bilibili.com/x/player/wbi/v2?cid=90389713',
+          pageUrl: page,
+          bodyText: JSON.stringify({
+            code: 0,
+            data: {
+              subtitle: {
+                subtitles: [{ lan: 'ai-zh', subtitle_url: '//aisubtitle.hdslb.com/bfs/ai_subtitle/fixture' }],
+              },
+            },
+          }),
+        },
+      ]);
+      await vi.advanceTimersByTimeAsync(150);
+      expect(await pending).toMatchObject({ subtitleStatus: 'ok', cues: [{ start: 5.94, end: 6.71, text: '字幕' }] });
+      expect(observed).toBeGreaterThan(2);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('returns unavailable after bounded readiness wait, not off, when the Bilibili control is unknown', async () => {
+    const page = 'https://www.bilibili.com/video/BV1d4411i7KJ/';
+    installDom(page);
+    installMetaResponder({ state: { identityUrl: page, bilibiliCid: '90389713' }, dom: null, subtitleSelection: null });
+    setResponses([
+      {
+        url: 'https://api.bilibili.com/x/player/wbi/v2?cid=90389713',
+        pageUrl: page,
+        bodyText: JSON.stringify({
+          code: 0,
+          data: {
+            subtitle: { subtitles: [{ lan: 'ai-zh', subtitle_url: '//aisubtitle.hdslb.com/bfs/ai_subtitle/fixture' }] },
+          },
+        }),
+      },
+    ]);
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+    expect(await extractAfterWait()).toMatchObject({ subtitleStatus: 'unavailable', cues: [] });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('does not associate another part response with the current Bilibili part', async () => {
+    const page = 'https://www.bilibili.com/video/BV1d4411i7KJ/?p=2';
+    installDom(page);
+    installMetaResponder({
+      state: { identityUrl: page, bilibiliCid: '222' },
+      dom: null,
+      subtitleSelection: { state: 'on', language: 'ai-zh' },
+    });
+    setResponses([
+      {
+        url: 'https://api.bilibili.com/x/player/wbi/v2?cid=111',
+        pageUrl: page,
+        bodyText: JSON.stringify({
+          code: 0,
+          data: {
+            view_points: [{ content: 'Wrong part', from: 0 }],
+            subtitle: { subtitles: [{ lan: 'ai-zh', subtitle_url: '//aisubtitle.hdslb.com/bfs/ai_subtitle/old' }] },
+          },
+        }),
+      },
+    ]);
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+    expect(await extractAfterWait()).toMatchObject({ subtitleStatus: 'unavailable', chapters: null, cues: [] });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('rejects a navigation during the readiness wait instead of saving under the old URL', async () => {
+    const page = 'https://www.bilibili.com/video/BV1d4411i7KJ/';
+    installDom(page);
+    installMetaResponder({ state: { identityUrl: page, bilibiliCid: '90389713' }, dom: null, subtitleSelection: null });
+    vi.useFakeTimers();
+    try {
+      const pending = extractVideoTranscriptFromCurrentPage();
+      const rejected = expect(pending).rejects.toMatchObject({ code: 'CAPTURE_TARGET_CHANGED' });
+      await vi.advanceTimersByTimeAsync(50);
+      dom.reconfigure({ url: page + '?p=2' });
+      await vi.advanceTimersByTimeAsync(150);
+      await rejected;
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each(['off', 'changed', 'navigation'] as const)(
+    'does not persist a stale Bilibili subtitle fetch after %s',
+    async (change) => {
+      const page = 'https://www.bilibili.com/video/BV1d4411i7KJ/';
+      installDom(page);
+      let selection: any = { state: 'on', language: 'ai-zh' };
+      installMetaResponder(() => ({
+        state: { identityUrl: page, bilibiliCid: '90389713' },
+        dom: null,
+        subtitleSelection: selection,
+      }));
+      setResponses([
+        {
+          url: 'https://api.bilibili.com/x/player/wbi/v2?cid=90389713',
+          pageUrl: page,
+          bodyText: JSON.stringify({
+            code: 0,
+            data: {
+              subtitle: {
+                subtitles: [{ lan: 'ai-zh', subtitle_url: '//aisubtitle.hdslb.com/bfs/ai_subtitle/fixture' }],
+              },
+            },
+          }),
+        },
+      ]);
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async () => {
+          if (change === 'navigation') dom.reconfigure({ url: page + '?p=2' });
+          else selection = change === 'off' ? { state: 'off' } : { state: 'on', language: 'en' };
+          return { ok: true, text: async () => JSON.stringify({ body: [{ from: 0, to: 2, content: 'old' }] }) };
+        }),
+      );
+      const pending = extractVideoTranscriptFromCurrentPage();
+      if (change === 'navigation') await expect(pending).rejects.toMatchObject({ code: 'CAPTURE_TARGET_CHANGED' });
+      else expect(await pending).toMatchObject({ subtitleStatus: 'unavailable', cues: [] });
+    },
+  );
+
+  it.each([
+    'https://example.com/bfs/ai_subtitle/fixture',
+    'http://aisubtitle.hdslb.com/bfs/ai_subtitle/fixture',
+    'https://aisubtitle.hdslb.com:444/bfs/ai_subtitle/fixture',
+    'https://aisubtitle.hdslb.com/other',
+  ])('does not request an untrusted subtitle URL: %s', async (subtitleUrl) => {
+    const page = 'https://www.bilibili.com/video/BV1d4411i7KJ/';
+    installDom(page);
+    installMetaResponder({
+      state: { identityUrl: page, bilibiliCid: '90389713' },
+      dom: null,
+      subtitleSelection: { state: 'on', language: 'ai-zh' },
+    });
+    setResponses([
+      {
+        url: 'https://api.bilibili.com/x/player/wbi/v2?cid=90389713',
+        pageUrl: page,
+        bodyText: JSON.stringify({
+          code: 0,
+          data: { subtitle: { subtitles: [{ lan: 'ai-zh', subtitle_url: subtitleUrl }] } },
+        }),
+      },
+    ]);
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+    expect(await extractVideoTranscriptFromCurrentPage()).toMatchObject({ subtitleStatus: 'unavailable', cues: [] });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('honors an explicitly closed YouTube caption control even if a previously fetched subtitle remains cached', async () => {
+    const page = 'https://www.youtube.com/watch?v=current';
+    installDom(page);
+    installMetaResponder({ state: { identityUrl: page }, dom: null, subtitleSelection: { state: 'off' } });
+    setResponses([
+      {
+        url: 'https://www.youtube.com/api/timedtext?v=current&lang=en',
+        pageUrl: page,
+        bodyText: '<transcript><text start="1">old</text></transcript>',
+      },
+    ]);
+    expect(await extractVideoTranscriptFromCurrentPage()).toMatchObject({ subtitleStatus: 'off', cues: [] });
+  });
+
+  it('waits for the actual selected YouTube video, language, ASR kind and translation', async () => {
+    const page = 'https://www.youtube.com/watch?v=current';
+    installDom(page);
+    installMetaResponder({
+      state: { identityUrl: page },
+      dom: null,
+      subtitleSelection: { state: 'on', language: 'en', automatic: true, translatedLanguage: 'zh-Hans' },
+    });
+    setResponses([
+      {
+        url: 'https://www.youtube.com/api/timedtext?v=wrong&lang=en&kind=asr&tlang=zh-Hans',
+        pageUrl: page,
+        bodyText: '<transcript><text start="1">wrong video</text></transcript>',
+      },
+      {
+        url: 'https://www.youtube.com/api/timedtext?v=current&lang=en&tlang=zh-Hans',
+        pageUrl: page,
+        bodyText: '<transcript><text start="1">wrong kind</text></transcript>',
+      },
+    ]);
+    vi.useFakeTimers();
+    try {
+      const pending = extractVideoTranscriptFromCurrentPage();
+      await vi.advanceTimersByTimeAsync(300);
+      setResponses([
+        {
+          url: 'https://www.youtube.com/api/timedtext?v=current&lang=en&kind=asr&tlang=zh-Hans',
+          pageUrl: page,
+          bodyText: '<transcript><text start="1">正确字幕</text></transcript>',
+        },
+      ]);
+      await vi.advanceTimersByTimeAsync(150);
+      expect(await pending).toMatchObject({ subtitleStatus: 'ok', cues: [{ start: 1, text: '正确字幕' }] });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('rejects direct extraction on unsupported pages instead of constructing an unknown Video', async () => {
     installDom('https://www.bilibili.com/opus/123456');
     setResponses([]);
@@ -109,15 +360,16 @@ describe('video transcript extraction', () => {
     installMetaResponder({
       state: {
         identityUrl: canonical,
+        bilibiliCid: '3',
         title: 'Watch later title',
         description: 'Watch later description',
       },
       dom: null,
-      activeSubtitleLanguage: '',
+      subtitleSelection: { state: 'off' },
     });
     setResponses([
       {
-        url: 'https://api.bilibili.com/x/player/wbi/v2?cid=watchlater',
+        url: 'https://api.bilibili.com/x/player/wbi/v2?cid=3',
         pageUrl: watchLater,
         bodyText: JSON.stringify({ code: 0, data: { view_points: [{ content: 'Chapter', from: 0, to: 30 }] } }),
       },
@@ -133,18 +385,18 @@ describe('video transcript extraction', () => {
     const pageB = 'https://www.bilibili.com/video/BV1BBBBBBBBB/';
     installDom(pageB, '<div class="bpx-player-subtitle-panel-text"><span>must not be used</span></div>');
     installMetaResponder({
-      state: { identityUrl: pageB, title: 'B' },
+      state: { identityUrl: pageB, title: 'B', bilibiliCid: '2' },
       dom: null,
-      activeSubtitleLanguage: '',
+      subtitleSelection: { state: 'off' },
     });
     setResponses([
       {
-        url: 'https://api.bilibili.com/x/player/wbi/v2?cid=missing-page',
+        url: 'https://api.bilibili.com/x/player/wbi/v2?cid=2',
         bodyText: JSON.stringify({ code: 0, data: { view_points: [{ content: 'old', from: 0, to: 10 }] } }),
       },
     ]);
 
-    const extracted = await extractVideoTranscriptFromCurrentPage();
+    const extracted = await extractAfterWait();
     expect(extracted.cues).toEqual([]);
     expect(extracted.chapters).toBeNull();
   });
@@ -152,15 +404,19 @@ describe('video transcript extraction', () => {
   it('uses only the latest Bilibili player response instead of reviving older state', async () => {
     const page = 'https://www.bilibili.com/video/BV1BBBBBBBBB/';
     installDom(page);
-    installMetaResponder({ state: { identityUrl: page }, dom: null, activeSubtitleLanguage: '' });
+    installMetaResponder({
+      state: { identityUrl: page, bilibiliCid: '2' },
+      dom: null,
+      subtitleSelection: { state: 'off' },
+    });
     setResponses([
       {
-        url: 'https://api.bilibili.com/x/player/wbi/v2?cid=valid',
+        url: 'https://api.bilibili.com/x/player/wbi/v2?cid=2',
         pageUrl: page,
         bodyText: JSON.stringify({ code: 0, data: { view_points: [{ content: 'Valid', from: 0, to: 20 }] } }),
       },
       {
-        url: 'https://api.bilibili.com/x/player/wbi/v2?cid=latest-incomplete',
+        url: 'https://api.bilibili.com/x/player/wbi/v2?cid=2',
         pageUrl: page,
         bodyText: JSON.stringify({ code: 0, data: {} }),
       },
@@ -172,10 +428,14 @@ describe('video transcript extraction', () => {
   it('treats the latest current-page explicit empty view_points array as a chapter clear', async () => {
     const page = 'https://www.bilibili.com/video/BV1BBBBBBBBB/';
     installDom(page);
-    installMetaResponder({ state: { identityUrl: page }, dom: null, activeSubtitleLanguage: '' });
+    installMetaResponder({
+      state: { identityUrl: page, bilibiliCid: '2' },
+      dom: null,
+      subtitleSelection: { state: 'off' },
+    });
     setResponses([
       {
-        url: 'https://api.bilibili.com/x/player/wbi/v2?cid=b',
+        url: 'https://api.bilibili.com/x/player/wbi/v2?cid=2',
         pageUrl: page,
         bodyText: JSON.stringify({ code: 0, data: { view_points: [] } }),
       },
@@ -188,9 +448,9 @@ describe('video transcript extraction', () => {
     const page = 'https://www.bilibili.com/video/BV1ECaq6nEJn/';
     installDom(page);
     installMetaResponder({
-      state: { identityUrl: page, title: 'FSD' },
+      state: { identityUrl: page, title: 'FSD', bilibiliCid: '42263383076' },
       dom: null,
-      activeSubtitleLanguage: 'ai-en',
+      subtitleSelection: { state: 'on', language: 'ai-en' },
     });
     setResponses([
       {
@@ -220,6 +480,8 @@ describe('video transcript extraction', () => {
 
     expect(fetchMock).toHaveBeenCalledWith('https://aisubtitle.hdslb.com/bfs/ai_subtitle/prod/en', {
       credentials: 'omit',
+      redirect: 'error',
+      signal: expect.any(AbortSignal),
     });
     expect(extracted.cues).toEqual([{ start: 0.08, end: 2.56, text: 'English subtitle' }]);
     expect(extracted.subtitleStatus).toBe('ok');
@@ -228,10 +490,14 @@ describe('video transcript extraction', () => {
   it('does not fetch Bilibili subtitles when none is active', async () => {
     const page = 'https://www.bilibili.com/video/BV1OFFSUBTITLE/';
     installDom(page);
-    installMetaResponder({ state: { identityUrl: page }, dom: null, activeSubtitleLanguage: '' });
+    installMetaResponder({
+      state: { identityUrl: page, bilibiliCid: '2' },
+      dom: null,
+      subtitleSelection: { state: 'off' },
+    });
     setResponses([
       {
-        url: 'https://api.bilibili.com/x/player/wbi/v2?cid=off',
+        url: 'https://api.bilibili.com/x/player/wbi/v2?cid=2',
         pageUrl: page,
         bodyText: JSON.stringify({
           code: 0,
@@ -255,10 +521,14 @@ describe('video transcript extraction', () => {
   it('uses empty only when Bilibili explicitly reports no subtitle tracks', async () => {
     const page = 'https://www.bilibili.com/video/BV1NOSUBTITLE/';
     installDom(page);
-    installMetaResponder({ state: { identityUrl: page }, dom: null, activeSubtitleLanguage: '' });
+    installMetaResponder({
+      state: { identityUrl: page, bilibiliCid: '2' },
+      dom: null,
+      subtitleSelection: { state: 'off' },
+    });
     setResponses([
       {
-        url: 'https://api.bilibili.com/x/player/wbi/v2?cid=empty',
+        url: 'https://api.bilibili.com/x/player/wbi/v2?cid=2',
         pageUrl: page,
         bodyText: JSON.stringify({ code: 0, data: { subtitle: { subtitles: [] } } }),
       },
@@ -289,7 +559,7 @@ describe('video transcript extraction', () => {
     });
     setResponses([]);
 
-    const { meta } = await extractVideoTranscriptFromCurrentPage();
+    const { meta } = await extractAfterWait();
     expect(meta).toEqual({
       platform: 'bilibili',
       url: pageB,
@@ -307,6 +577,7 @@ describe('video transcript extraction', () => {
     installMetaResponder({
       state: { identityUrl: page, title: 'Current video' },
       dom: null,
+      subtitleSelection: { state: 'on', language: 'en', automatic: false },
     });
     setResponses([
       {
@@ -335,6 +606,7 @@ describe('video transcript extraction', () => {
     installMetaResponder({
       state: { identityUrl: page, title: 'Current video' },
       dom: null,
+      subtitleSelection: { state: 'on', language: 'en' },
     });
     setResponses([
       {
@@ -344,10 +616,10 @@ describe('video transcript extraction', () => {
       },
     ]);
 
-    const extracted = await extractVideoTranscriptFromCurrentPage();
+    const extracted = await extractAfterWait();
     expect(extracted.cues).toEqual([]);
     expect(extracted.chapters).toBeNull();
-    expect(extracted.subtitleStatus).toBe('off');
+    expect(extracted.subtitleStatus).toBe('unavailable');
   });
 });
 
@@ -386,7 +658,7 @@ describe('video page metadata request', () => {
     await expect(requestVideoPageMeta()).resolves.toEqual({
       state: { identityUrl: location.href },
       dom: null,
-      activeSubtitleLanguage: '',
+      subtitleSelection: null,
     });
     expect(removeSpy).toHaveBeenCalledWith('message', expect.any(Function));
   });
