@@ -47,6 +47,7 @@ describe('github api client', () => {
       'https://api.github.com/repos/owner/repo/contents/README.md',
     ]);
     for (const request of requests) {
+      expect(request.init?.cache).toBe('no-store');
       expect(request.init?.headers).toMatchObject({
         Accept: 'application/vnd.github+json',
         Authorization: 'Bearer ACCESS_SENTINEL_SECRET',
