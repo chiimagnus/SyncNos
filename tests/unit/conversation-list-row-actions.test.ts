@@ -349,7 +349,7 @@ describe('ConversationListPane row actions', () => {
     const todaySection = todayButton?.parentElement;
     expect(todaySection?.className || '').toContain('tw-sticky');
     expect(todaySection?.className || '').toContain('tw-w-fit');
-    expect(todaySection?.className || '').toContain('tw-justify-self-start');
+    expect(todaySection?.className || '').toContain('tw-self-start');
     expect(todaySection?.className || '').not.toContain('-tw-mx-3');
     expect(todaySection?.className || '').not.toContain('tw-bg-[var(--bg-primary)]');
 

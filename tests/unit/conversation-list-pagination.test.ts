@@ -372,6 +372,11 @@ describe('ConversationListPane pagination behaviors', () => {
     expect(document.querySelector('[data-conversation-id="22"]')).toBeTruthy();
     expect(document.querySelector('[data-conversation-id="33"]')).toBeTruthy();
     expect(document.querySelector('[data-conversation-id="44"]')).toBeTruthy();
+    const row = document.querySelector('[data-conversation-id="11"]');
+    const list = row?.parentElement;
+    expect(list?.classList.contains('tw-flex')).toBe(true);
+    expect(list?.classList.contains('tw-flex-col')).toBe(true);
+    expect(list?.classList.contains('tw-grid')).toBe(false);
   });
 
   it('does not render warning badge even when warningFlags exist', async () => {
