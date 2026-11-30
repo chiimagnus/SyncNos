@@ -18,7 +18,7 @@ import { CHATGPT_DOM_HISTORY_VERSION } from '@services/conversations/domain/mode
 import normalize from '@services/shared/normalize';
 import { collectMarkdownImageReferences } from '@services/shared/markdown-image-references';
 import { parseSyncnosAssetId } from '@services/shared/syncnos-asset-uri';
-import { buildConversationsMarkdownZipExport } from '@services/sync/local/markdown-export';
+import { prepareMarkdownExport } from '@services/cli/file-operations';
 import { extractZipEntries } from '@services/sync/backup/zip-utils';
 
 const png = Buffer.from(
@@ -153,11 +153,9 @@ describe('ChatGPT DOM attachment capture and local export', () => {
     const savedConversation = (await getConversationById(conversation.id))!;
     expect(savedConversation.chatgptDomHistoryVerified).toBe(CHATGPT_DOM_HISTORY_VERSION);
 
-    const exported = await buildConversationsMarkdownZipExport({
-      conversations: [savedConversation],
-      loadConversationDetail: getConversationDetail,
-    });
-    const entries = await extractZipEntries(exported.zipBlob);
+    const exported = await prepareMarkdownExport([conversation.id]);
+    expect(exported.suggestedFilename).toMatch(/\.zip$/);
+    const entries = await extractZipEntries(exported.blob);
     const pngPath = [...entries.keys()].find((name) => name.endsWith('.png'))!;
     const mdPath = [...entries.keys()].find((name) => name.endsWith('.md'))!;
     expect(Buffer.from(entries.get(pngPath)!)).toEqual(png);
