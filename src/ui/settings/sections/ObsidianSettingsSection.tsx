@@ -17,6 +17,8 @@ export function ObsidianSettingsSection(props: {
   apiKeyDraft: string;
   apiKeyPresent: boolean;
   apiKeyMasked: string;
+  groupByDomain: boolean;
+  onToggleDomainGrouping: (enabled: boolean) => void;
   chatFolder: string;
   articleFolder: string;
   videoFolder: string;
@@ -49,6 +51,8 @@ export function ObsidianSettingsSection(props: {
     apiKeyDraft,
     apiKeyPresent,
     apiKeyMasked,
+    groupByDomain,
+    onToggleDomainGrouping,
     chatFolder,
     articleFolder,
     videoFolder,
@@ -164,6 +168,7 @@ export function ObsidianSettingsSection(props: {
         ariaLabel={t('obsidianPaths')}
         note={t('obsidianAttachmentFolderHelp')}
         paths={{
+          groupByDomain,
           chatFolder,
           articleFolder,
           videoFolder,
@@ -182,6 +187,7 @@ export function ObsidianSettingsSection(props: {
           })[field](value)
         }
         onSave={onSave}
+        onToggleDomainGrouping={onToggleDomainGrouping}
       />
     </SettingsSyncSection>
   );

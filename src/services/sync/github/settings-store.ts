@@ -10,6 +10,7 @@ import { hasAsciiControlCharacter } from '@platform/validation/ascii-control';
 export const GITHUB_STORAGE_KEYS = Object.freeze({
   repository: 'github_repository',
   branch: 'github_branch',
+  groupByDomain: 'github_group_by_domain',
   chatFolder: 'github_chat_folder',
   articleFolder: 'github_article_folder',
   videoFolder: 'github_video_folder',
@@ -21,6 +22,7 @@ export const GITHUB_STORAGE_KEYS = Object.freeze({
 export const GITHUB_DEFAULTS = Object.freeze({
   repository: '',
   branch: '',
+  groupByDomain: false,
   chatFolder: 'AIChats',
   articleFolder: 'WebArticles',
   videoFolder: 'VideosScripts',
@@ -106,7 +108,11 @@ export function encodeGithubBranchPath(branch: unknown): string {
     .join('/');
 }
 
-export type GithubSettings = Record<GithubSettingsField, string> & { defaults: typeof GITHUB_DEFAULTS };
+export type GithubSettings = MarkdownPathConfig & {
+  repository: string;
+  branch: string;
+  defaults: typeof GITHUB_DEFAULTS;
+};
 
 export function normalizeGithubPath(field: MarkdownPathField, input: unknown): string {
   try {
@@ -120,10 +126,13 @@ export function normalizeGithubPath(field: MarkdownPathField, input: unknown): s
   }
 }
 
-export function getGithubPathConfig(value: Partial<Record<MarkdownPathField, unknown>> = {}): MarkdownPathConfig {
-  return Object.fromEntries(
+export function getGithubPathConfig(
+  value: Partial<Record<MarkdownPathField | 'groupByDomain', unknown>> = {},
+): MarkdownPathConfig {
+  const paths = Object.fromEntries(
     MARKDOWN_PATH_FIELDS.map((field) => [field, normalizeGithubPath(field, value[field] ?? GITHUB_DEFAULTS[field])]),
-  ) as MarkdownPathConfig;
+  ) as Record<MarkdownPathField, string>;
+  return { ...paths, groupByDomain: value.groupByDomain === true };
 }
 
 export async function getGithubSettings(): Promise<GithubSettings> {
@@ -132,7 +141,7 @@ export async function getGithubSettings(): Promise<GithubSettings> {
   return {
     repository: normalizeGithubRepository(values[GITHUB_STORAGE_KEYS.repository] ?? GITHUB_DEFAULTS.repository),
     branch: normalizeGithubBranch(values[GITHUB_STORAGE_KEYS.branch] ?? GITHUB_DEFAULTS.branch),
-    ...getGithubPathConfig(paths),
+    ...getGithubPathConfig({ ...paths, groupByDomain: values[GITHUB_STORAGE_KEYS.groupByDomain] }),
     defaults: GITHUB_DEFAULTS,
   };
 }
@@ -143,6 +152,10 @@ export async function saveGithubSettings(
   const payload: Record<string, unknown> = {};
   if (input.repository != null) payload[GITHUB_STORAGE_KEYS.repository] = normalizeGithubRepository(input.repository);
   if (input.branch != null) payload[GITHUB_STORAGE_KEYS.branch] = normalizeGithubBranch(input.branch);
+  if (input.groupByDomain != null) {
+    if (typeof input.groupByDomain !== 'boolean') invalid('groupByDomain');
+    payload[GITHUB_STORAGE_KEYS.groupByDomain] = input.groupByDomain;
+  }
   for (const field of MARKDOWN_PATH_FIELDS) {
     if (input[field] != null) payload[GITHUB_STORAGE_KEYS[field]] = normalizeGithubPath(field, input[field]);
   }

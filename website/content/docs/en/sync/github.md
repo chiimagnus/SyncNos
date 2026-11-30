@@ -25,6 +25,11 @@ Image links use relative paths automatically. The next sync of an item migrates 
 within the same repository and branch, including images in the previous `.assets` layout. Local mappings
 advance only after a successful commit; saving settings does not immediately migrate the entire repository.
 
+Enable **Group by domain** (off by default) to save notes such as `AI/chatgpt.com/example.md`.
+The source hostname keeps meaningful subdomains but drops `www.`; unusable hostnames leave the original folder unchanged.
+Attachments beside notes follow them, while custom attachment folders stay unchanged.
+Changing the switch migrates managed files on the next sync of each item.
+
 ## Sync and disconnect
 
 Once connected, run manual sync or enable auto-sync. SyncNos writes Markdown and attachments

@@ -93,6 +93,7 @@ describe('github settings store', () => {
     expect(GITHUB_DEFAULTS).toEqual({
       repository: '',
       branch: '',
+      groupByDomain: false,
       chatFolder: 'AIChats',
       articleFolder: 'WebArticles',
       videoFolder: 'VideosScripts',
@@ -109,6 +110,7 @@ describe('github settings store', () => {
     const saved = await saveGithubSettings({
       repository: ' chiimagnus / SyncNos-Webclipper ',
       branch: 'feature/github-sync',
+      groupByDomain: true,
       chatFolder: 'Archive/AI chats',
       articleFolder: 'Articles//中文/',
       videoFolder: './Videos',
@@ -119,6 +121,7 @@ describe('github settings store', () => {
     expect(saved).toEqual({
       repository: 'chiimagnus/SyncNos-Webclipper',
       branch: 'feature/github-sync',
+      groupByDomain: true,
       chatFolder: 'Archive/AI chats',
       articleFolder: 'Articles/中文',
       videoFolder: 'Videos',
@@ -134,6 +137,20 @@ describe('github settings store', () => {
       chatFolder: GITHUB_DEFAULTS.chatFolder,
       chatAttachmentFolder: '.',
     });
+  });
+
+  it('defaults to flat folders, persists the toggle independently and rejects non-boolean settings', async () => {
+    const { saveGithubSettings, getGithubSettings } = await import('@services/sync/github/settings-store');
+    await expect(getGithubSettings()).resolves.toMatchObject({ groupByDomain: false });
+    await expect(saveGithubSettings({ groupByDomain: true })).resolves.toMatchObject({
+      groupByDomain: true,
+      chatFolder: 'AIChats',
+    });
+    await expect(saveGithubSettings({ groupByDomain: 'false', chatFolder: 'Unexpected' })).rejects.toThrow(
+      'github_settings_invalid:groupByDomain',
+    );
+    await expect(getGithubSettings()).resolves.toMatchObject({ groupByDomain: true, chatFolder: 'AIChats' });
+    await expect(saveGithubSettings({ groupByDomain: false })).resolves.toMatchObject({ groupByDomain: false });
   });
 
   it.each([

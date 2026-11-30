@@ -297,6 +297,7 @@ export function useSettingsSceneController(args: UseSettingsSceneControllerArgs)
   const [obsidianApiKeyDraft, setObsidianApiKeyDraft] = useState<string>('');
   const [obsidianApiKeyPresent, setObsidianApiKeyPresent] = useState<boolean>(false);
   const [obsidianApiKeyMasked, setObsidianApiKeyMasked] = useState<string>('');
+  const [obsidianGroupByDomain, setObsidianGroupByDomain] = useState(false);
   const [obsidianChatFolder, setObsidianChatFolder] = useState<string>('');
   const [obsidianArticleFolder, setObsidianArticleFolder] = useState<string>('');
   const [obsidianVideoFolder, setObsidianVideoFolder] = useState<string>('');
@@ -833,6 +834,7 @@ export function useSettingsSceneController(args: UseSettingsSceneControllerArgs)
     setObsidianAuthHeaderName(String(obsidianSettings?.authHeaderName || ''));
     setObsidianApiKeyPresent(!!obsidianSettings?.apiKeyPresent);
     setObsidianApiKeyMasked(String(obsidianSettings?.apiKeyMasked || ''));
+    setObsidianGroupByDomain(obsidianSettings?.groupByDomain === true);
     setObsidianChatFolder(String(obsidianSettings?.chatFolder || ''));
     setObsidianArticleFolder(String(obsidianSettings?.articleFolder || ''));
     setObsidianVideoFolder(String(obsidianSettings?.videoFolder || ''));
@@ -1197,6 +1199,21 @@ export function useSettingsSceneController(args: UseSettingsSceneControllerArgs)
     [runTask],
   );
 
+  const onToggleObsidianDomainGrouping = useCallback(
+    async (enabled: boolean) => {
+      await runTask(
+        async () => {
+          const data = unwrap(
+            await send<ApiResponse<any>>(OBSIDIAN_MESSAGE_TYPES.SAVE_SETTINGS, { groupByDomain: enabled }),
+          );
+          setObsidianGroupByDomain(data?.groupByDomain === true);
+        },
+        { fallbackMessage: 'save obsidian settings failed' },
+      );
+    },
+    [runTask],
+  );
+
   const onToggleObsidianAutoSyncEnabled = useCallback(
     async (enabled: boolean) => {
       await runTask(
@@ -1412,6 +1429,23 @@ export function useSettingsSceneController(args: UseSettingsSceneControllerArgs)
     }
     setGithubConnectionTest({ status: 'idle' });
   }, [applyGithubTargetSettings, githubBranch, runTask]);
+
+  const onToggleGithubDomainGrouping = useCallback(
+    async (enabled: boolean) => {
+      await runTask(
+        async () => {
+          const data = unwrap(
+            await send<ApiResponse<any>>(GITHUB_MESSAGE_TYPES.SAVE_SETTINGS, { groupByDomain: enabled }),
+          );
+          const groupByDomain = data?.settings?.groupByDomain === true;
+          githubPersistedPathsRef.current = { ...githubPersistedPathsRef.current, groupByDomain };
+          setGithubPaths((current) => ({ ...current, groupByDomain }));
+        },
+        { fallbackMessage: 'github_settings_save_failed' },
+      );
+    },
+    [runTask],
+  );
 
   const onChangeGithubPath = useCallback((field: MarkdownPathField, value: string) => {
     setGithubPaths((current) => ({ ...current, [field]: value }));
@@ -1711,6 +1745,7 @@ export function useSettingsSceneController(args: UseSettingsSceneControllerArgs)
           setObsidianAuthHeaderName(String(data?.authHeaderName || ''));
           setObsidianApiKeyPresent(!!data?.apiKeyPresent);
           setObsidianApiKeyMasked(String(data?.apiKeyMasked || ''));
+          setObsidianGroupByDomain(data?.groupByDomain === true);
           setObsidianChatFolder(String(data?.chatFolder || ''));
           setObsidianArticleFolder(String(data?.articleFolder || ''));
           setObsidianVideoFolder(String(data?.videoFolder || ''));
@@ -2367,6 +2402,8 @@ export function useSettingsSceneController(args: UseSettingsSceneControllerArgs)
     setObsidianApiKeyDraft,
     obsidianApiKeyPresent,
     obsidianApiKeyMasked,
+    obsidianGroupByDomain,
+    onToggleObsidianDomainGrouping,
     obsidianChatFolder,
     setObsidianChatFolder,
     obsidianArticleFolder,
@@ -2394,6 +2431,7 @@ export function useSettingsSceneController(args: UseSettingsSceneControllerArgs)
     onChangeGithubRepository,
     githubBranch,
     githubPaths,
+    onToggleGithubDomainGrouping,
     onChangeGithubPath,
     onSaveGithubPath,
     onChangeGithubBranch,

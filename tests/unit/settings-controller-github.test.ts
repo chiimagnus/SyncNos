@@ -336,7 +336,9 @@ beforeEach(() => {
             : String(payload.repository),
         branch: payload.branch == null ? String(githubSettingsData.settings.branch || '') : String(payload.branch),
         ...Object.fromEntries(
-          MARKDOWN_PATH_FIELDS.filter((field) => payload[field] != null).map((field) => [field, payload[field]]),
+          [...MARKDOWN_PATH_FIELDS, 'groupByDomain']
+            .filter((field) => payload[field] != null)
+            .map((field) => [field, payload[field]]),
         ),
       };
       githubSettingsData = { ...githubSettingsData, settings: nextSettings };
@@ -1034,6 +1036,24 @@ describe('Settings controller GitHub Device Flow', () => {
     expect(latestSnapshot?.githubPaths.chatAttachmentFolder).toBe('.');
     expect(latestSnapshot?.githubPaths.chatFolder).toBe('Notes/AI chats');
     expect(latestSnapshot?.error).toBe('github_settings_invalid:chatAttachmentFolder');
+  });
+
+  it('saves the GitHub domain grouping toggle without rewriting directory drafts', async () => {
+    githubSettingsData = githubSettings({ state: 'connected' });
+    githubRepositoryData = readyRepositories();
+    await renderController();
+    expect(latestSnapshot?.githubPaths.groupByDomain).toBe(false);
+    act(() => latestSnapshot?.onChangeGithubPath('chatFolder', 'Draft'));
+    await flushReact();
+    await invoke(() => latestSnapshot!.onToggleGithubDomainGrouping(true));
+    expect(latestSnapshot?.githubPaths).toMatchObject({ groupByDomain: true, chatFolder: 'Draft' });
+    expect(githubSettingsData.settings.groupByDomain).toBe(true);
+    expect(
+      runtimeMocks.send.mock.calls.filter(([type]) => type === GITHUB_MESSAGE_TYPES.SAVE_SETTINGS).at(-1)?.[1],
+    ).toEqual({ groupByDomain: true });
+    saveSettingsResponse = fail('github_settings_save_failed');
+    await invoke(() => latestSnapshot!.onToggleGithubDomainGrouping(false));
+    expect(latestSnapshot?.githubPaths.groupByDomain).toBe(true);
   });
 
   it('reverts a rejected branch draft to the persisted target before later target actions can run', async () => {

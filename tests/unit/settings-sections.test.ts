@@ -240,6 +240,7 @@ describe('settings section definitions', () => {
       installUrl: 'https://github.com/apps/syncnos/installations/new',
       connectionTest: { status: 'idle' },
       paths: getGithubPathConfig(),
+      onToggleDomainGrouping: vi.fn(),
       onChangePath: vi.fn(),
       onSavePath: vi.fn(),
       githubLogoUrl: '/icons/github.svg',
@@ -426,6 +427,7 @@ describe('settings section definitions', () => {
       installUrl: 'https://github.com/apps/syncnos/installations/new',
       connectionTest: { status: 'uninitialized' },
       paths: getGithubPathConfig(),
+      onToggleDomainGrouping: vi.fn(),
       onChangePath: vi.fn(),
       onSavePath: vi.fn(),
       githubLogoUrl: '/icons/github.svg',
@@ -524,6 +526,8 @@ describe('settings section definitions', () => {
 
     const baseProps: Parameters<typeof ObsidianSettingsSection>[0] = {
       busy: false,
+      groupByDomain: false,
+      onToggleDomainGrouping: vi.fn(),
       syncEnabled: true,
       autoSyncEnabled: false,
       apiBaseUrl: 'http://127.0.0.1:27123',
@@ -556,7 +560,7 @@ describe('settings section definitions', () => {
     };
     act(() => root.render(createElement(ObsidianSettingsSection, baseProps)));
 
-    expect(document.querySelectorAll('input.webclipper-switch[role="switch"]')).toHaveLength(2);
+    expect(document.querySelectorAll('input.webclipper-switch[role="switch"]')).toHaveLength(3);
     const syncGroup = document.querySelector('#obsidianSyncEnabledToggle')?.closest('.settings-group');
     expect(syncGroup?.getAttribute('aria-label')).toBe('Sync');
     expect(syncGroup?.querySelector('h2')).toBeNull();
@@ -584,6 +588,10 @@ describe('settings section definitions', () => {
     expect(videoAttachmentInput?.placeholder).toBe('SyncNos-Videos');
     expect(chatAttachmentInput?.closest('section')?.textContent).toContain('vault root');
     expect(document.querySelectorAll('input[aria-label$="Attachment folder"]')).toHaveLength(3);
+    const groupToggle = document.querySelector<HTMLInputElement>('input[aria-label="Group by domain"]')!;
+    expect(groupToggle.checked).toBe(false);
+    act(() => groupToggle.click());
+    expect(baseProps.onToggleDomainGrouping).toHaveBeenCalledWith(true);
     act(() => chatAttachmentInput!.dispatchEvent(new window.FocusEvent('focusout', { bubbles: true })));
     expect(onChangeChatAttachmentFolder).not.toHaveBeenCalled();
     const section = document.querySelector('section[aria-label="Obsidian"]');

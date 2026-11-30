@@ -141,6 +141,8 @@ export function SettingsScene(props: SettingsSceneProps) {
     setObsidianApiKeyDraft,
     obsidianApiKeyPresent,
     obsidianApiKeyMasked,
+    obsidianGroupByDomain,
+    onToggleObsidianDomainGrouping,
     obsidianChatFolder,
     setObsidianChatFolder,
     obsidianArticleFolder,
@@ -168,6 +170,7 @@ export function SettingsScene(props: SettingsSceneProps) {
     onChangeGithubRepository,
     githubBranch,
     githubPaths,
+    onToggleGithubDomainGrouping,
     onChangeGithubPath,
     onSaveGithubPath,
     onChangeGithubBranch,
@@ -370,6 +373,8 @@ export function SettingsScene(props: SettingsSceneProps) {
           apiKeyDraft={obsidianApiKeyDraft}
           apiKeyPresent={obsidianApiKeyPresent}
           apiKeyMasked={obsidianApiKeyMasked}
+          groupByDomain={obsidianGroupByDomain}
+          onToggleDomainGrouping={onToggleObsidianDomainGrouping}
           chatFolder={obsidianChatFolder}
           articleFolder={obsidianArticleFolder}
           videoFolder={obsidianVideoFolder}
@@ -420,6 +425,7 @@ export function SettingsScene(props: SettingsSceneProps) {
           repository={githubRepository}
           branch={githubBranch}
           paths={githubPaths}
+          onToggleDomainGrouping={onToggleGithubDomainGrouping}
           onChangePath={onChangeGithubPath}
           onSavePath={(field) => {
             void onSaveGithubPath(field);

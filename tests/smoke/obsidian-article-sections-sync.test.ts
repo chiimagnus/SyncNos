@@ -155,6 +155,12 @@ describe('obsidian article sync replaces sections without duplicating headings',
       const headers = init?.headers as Headers;
       const accept = headers?.get('Accept') || '';
 
+      if (
+        method === 'GET' &&
+        decodeURIComponent(new URL(String(_url)).pathname).includes('/SyncNos-WebArticles/example.com/')
+      ) {
+        return new Response(null, { status: 404 });
+      }
       if (method === 'GET') {
         if (accept.includes('application/vnd.olrapi.note+json')) {
           return new Response(

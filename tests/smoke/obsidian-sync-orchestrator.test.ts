@@ -1063,6 +1063,12 @@ describe('obsidian-sync-orchestrator', () => {
     // @ts-expect-error test global
     globalThis.fetch = async (_url: any, init: any) => {
       const method = String(init?.method || 'GET').toUpperCase();
+      if (
+        method === 'GET' &&
+        decodeURIComponent(new URL(String(_url)).pathname).includes('/SyncNos-WebArticles/example.com/')
+      ) {
+        return new Response(null, { status: 404 });
+      }
       if (method === 'GET') {
         return new Response(
           JSON.stringify({
@@ -1385,6 +1391,122 @@ describe('obsidian-sync-orchestrator', () => {
       expect(backgroundStorageMocks.recordObsidianRemoteWrite).toHaveBeenCalledTimes(1);
     }
   });
+
+  it.each(['.', 'Shared assets/图片'])(
+    'moves domain notes in both directions and retries interrupted cleanup (%s)',
+    async (attachmentFolder) => {
+      setupChromeStorage();
+      const settings = await loadModule('@services/sync/obsidian/settings-store.ts');
+      const paths = await loadModule('@services/sync/obsidian/obsidian-note-path.ts');
+      const orch = await loadModule('@services/sync/obsidian/obsidian-sync-orchestrator.ts');
+      const metadata = await loadModule('@services/sync/shared/remote-markdown-metadata.ts');
+      const conversation = {
+        id: 1,
+        sourceType: 'chat',
+        source: 'chatgpt',
+        conversationKey: 'domain-e2e',
+        title: '中文 Test',
+        url: 'https://www.chatgpt.com/c/domain-e2e',
+      };
+      const opts = { folderByKindId: { chat: 'Notes/AI chats' } };
+      const flat = paths.buildStableNotePath(conversation, opts);
+      const grouped = paths.buildStableNotePath(conversation, { ...opts, groupByDomain: true });
+      const noteMeta = metadata.buildSyncnosObject({ conversation });
+      const markdown = new Map<string, string>();
+      const images = new Map<string, Uint8Array>();
+      const ownedNotes = new Set<string>();
+      const fileEvents: string[] = [];
+      const unrelated = 'Notes/AI chats/unrelated.md';
+      markdown.set(unrelated, 'User note');
+      let failPut = false;
+      let failDelete = false;
+      backgroundStorageMocks.getConversationById.mockResolvedValue(conversation);
+      backgroundStorageMocks.getMessagesByConversationId.mockResolvedValue([
+        { messageKey: 'm1', sequence: 1, role: 'assistant', contentMarkdown: 'Hello ![image](syncnos-asset://9)' },
+      ]);
+      imageCacheMocks.getImageCacheAssetsByIds.mockResolvedValue(
+        new Map([
+          [9, { blob: new Blob([new Uint8Array([1, 2, 3])], { type: 'image/png' }), contentType: 'image/png' }],
+        ]),
+      );
+      vi.stubGlobal('fetch', async (raw: string, init: RequestInit) => {
+        const path = decodeURIComponent(new URL(raw).pathname).replace(/^\/vault\//, '');
+        const method = String(init?.method || 'GET');
+        const json = (data: unknown) =>
+          new Response(JSON.stringify(data), { headers: { 'content-type': 'application/json' } });
+        if (method === 'GET') {
+          if (path.endsWith('/')) {
+            const files = [...markdown.keys(), ...images.keys()]
+              .filter((key) => key.startsWith(path) && !key.slice(path.length).includes('/'))
+              .map((key) => key.slice(path.length));
+            return files.length ? json({ files }) : new Response(null, { status: 404 });
+          }
+          return markdown.has(path)
+            ? json({ frontmatter: ownedNotes.has(path) ? { syncnos: noteMeta } : {}, content: markdown.get(path) })
+            : new Response(null, { status: 404 });
+        }
+        if (method === 'PUT') {
+          fileEvents.push('PUT ' + path);
+          if (path.endsWith('.md')) {
+            if (failPut) return new Response(null, { status: 503 });
+            markdown.set(path, String(init.body));
+            ownedNotes.add(path);
+          } else {
+            images.set(path, new Uint8Array(init.body as Uint8Array));
+          }
+          return new Response(null, { status: 204 });
+        }
+        if (method === 'DELETE') {
+          fileEvents.push('DELETE ' + path);
+          if (failDelete) return new Response(null, { status: 503 });
+          markdown.delete(path);
+          ownedNotes.delete(path);
+          return new Response(null, { status: 204 });
+        }
+        throw Error(method);
+      });
+      const sync = () => orch.syncConversations({ conversationIds: [1] });
+      await settings.saveObsidianSettings({
+        apiBaseUrl: 'http://127.0.0.1:27123',
+        apiKey: 'k',
+        chatFolder: 'Notes/AI chats',
+        chatAttachmentFolder: attachmentFolder,
+      });
+      expect((await settings.getObsidianSettings()).groupByDomain).toBe(false);
+      expect((await sync()).okCount).toBe(1);
+      expect(markdown.has(flat)).toBe(true);
+      await settings.saveObsidianSettings({ groupByDomain: true });
+      expect((await settings.getObsidianPathConfig()).groupByDomain).toBe(true);
+      expect(markdown.has(grouped)).toBe(false);
+      failPut = true;
+      expect((await sync()).failCount).toBe(1);
+      expect(markdown.has(flat)).toBe(true);
+      expect(markdown.has(grouped)).toBe(false);
+      expect(fileEvents.filter((e) => e.startsWith('DELETE'))).toEqual([]);
+      failPut = false;
+      failDelete = true;
+      expect((await sync()).results[0]).toMatchObject({ ok: false, mode: 'rename_delete_failed' });
+      expect(markdown.has(flat)).toBe(true);
+      expect(markdown.has(grouped)).toBe(true);
+      failDelete = false;
+      expect((await sync()).okCount).toBe(1);
+      expect(markdown.has(flat)).toBe(false);
+      expect(markdown.has(grouped)).toBe(true);
+      const reference = markdown.get(grouped)!.match(/!\[image\]\(([^)]+)\)/)![1]!;
+      const target = decodeURIComponent(new URL(reference, 'https://vault.invalid/' + grouped).pathname.slice(1));
+      expect(images.get(target)).toEqual(new Uint8Array([1, 2, 3]));
+      expect(target.startsWith(attachmentFolder === '.' ? 'Notes/AI chats/chatgpt.com/' : attachmentFolder + '/')).toBe(
+        true,
+      );
+      expect(fileEvents.lastIndexOf('PUT ' + grouped)).toBeLessThan(fileEvents.lastIndexOf('DELETE ' + flat));
+      await settings.saveObsidianSettings({ groupByDomain: false });
+      expect((await sync()).okCount).toBe(1);
+      expect([...markdown.keys()].sort()).toEqual([flat, unrelated].sort());
+      expect(markdown.get(unrelated)).toBe('User note');
+      await expect(settings.saveObsidianSettings({ groupByDomain: 'false' })).rejects.toThrow('must be a boolean');
+      expect((await settings.getObsidianSettings()).groupByDomain).toBe(false);
+    },
+  );
 
   it('keeps per-item isolation when one generation commit fails after a successful main note PUT', async () => {
     setupChromeStorage();

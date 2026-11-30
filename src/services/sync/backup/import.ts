@@ -379,6 +379,11 @@ export async function importBackupZipMerge(
       filteredSettings[key] = normalizeGithubPath(field, filteredSettings[key]);
     }
   }
+  for (const key of [OBSIDIAN_STORAGE_KEYS.groupByDomain, GITHUB_STORAGE_KEYS.groupByDomain]) {
+    if (Object.prototype.hasOwnProperty.call(filteredSettings, key) && typeof filteredSettings[key] !== 'boolean') {
+      throw new Error(`Invalid boolean setting: ${key}`);
+    }
+  }
   if (includesSensitiveData) {
     const sensitiveStorageValidation = validateSensitiveBackupStorage(filteredSettings);
     if (!sensitiveStorageValidation.ok) throw new Error(sensitiveStorageValidation.error);

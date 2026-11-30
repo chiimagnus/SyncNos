@@ -233,6 +233,7 @@ export async function resolveObsidianOpenTarget({
     client: clientRes.client,
     noteJsonAccept: clientRes.noteJsonAccept,
     folderByKindId,
+    groupByDomain: pathConfig?.groupByDomain,
     readSyncnosObject: services.metadata.readSyncnosObject,
   });
 

@@ -56,6 +56,11 @@ Paths must stay inside the vault; do not start one with `/` or `../`.
 After changing a path, the next sync writes available images to the new location and updates references, **without deleting old images**.
 Sync can overwrite notes edited manually in Obsidian, so back up those edits before syncing again.
 
+Enable **Group by domain** (off by default) to save notes such as `AI/chatgpt.com/example.md`.
+The source hostname keeps meaningful subdomains but drops `www.`; unusable hostnames leave the original folder unchanged.
+Attachments beside notes follow them, while custom attachment folders stay unchanged.
+Within the same note root, the next sync moves notes whose SyncNos identity matches; old images are not deleted automatically.
+
 ## Troubleshoot
 
 - `Failed to fetch`: confirm Obsidian, the plugin, and local HTTP are running.

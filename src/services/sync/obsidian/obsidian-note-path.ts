@@ -1,3 +1,4 @@
+import { resolveMarkdownFolder } from '@services/sync/shared/markdown-attachment-path';
 import { conversationKinds as builtInConversationKinds } from '@services/protocols/conversation-kinds.ts';
 import {
   buildConversationBasename,
@@ -22,38 +23,30 @@ function normalizeFolderPath(input: unknown) {
     .join('/');
 }
 
+type NoteFolderOptions = { folderByKindId?: Record<string, unknown>; defaultFolder?: string; groupByDomain?: boolean };
+
 function folderForConversation(
   conversation: any,
-  { folderByKindId, defaultFolder }: { folderByKindId?: Record<string, unknown>; defaultFolder?: string } = {},
+  { folderByKindId, defaultFolder, groupByDomain = false }: NoteFolderOptions = {},
 ) {
   const kind = builtInConversationKinds.pick(conversation);
-  const kindId = kind?.id ? safeString(kind.id) : '';
-  const overrideFolderRaw =
-    kindId && folderByKindId && typeof folderByKindId === 'object' ? safeString(folderByKindId[kindId]) : '';
-  const overrideFolder = normalizeFolderPath(overrideFolderRaw);
-  if (overrideFolder) return overrideFolder;
-
-  const folder = kind?.obsidian?.folder ? safeString(kind.obsidian.folder) : '';
-  const normalized = normalizeFolderPath(folder);
-  if (normalized) return normalized;
-  const fallback = normalizeFolderPath(defaultFolder);
-  return fallback || DEFAULT_OBSIDIAN_FOLDER;
+  const kindId = safeString(kind?.id);
+  const baseFolder =
+    normalizeFolderPath(folderByKindId?.[kindId]) ||
+    normalizeFolderPath(kind?.obsidian?.folder) ||
+    normalizeFolderPath(defaultFolder) ||
+    DEFAULT_OBSIDIAN_FOLDER;
+  return resolveMarkdownFolder(baseFolder, conversation?.url, groupByDomain);
 }
 
-function buildStableNotePath(
-  conversation: any,
-  opts?: { folderByKindId?: Record<string, unknown>; defaultFolder?: string },
-) {
+function buildStableNotePath(conversation: any, opts?: NoteFolderOptions) {
   const c = conversation || {};
   const folder = folderForConversation(c, opts || {});
   const filename = `${buildConversationBasename(c)}.md`;
   return folder ? `${folder}/${filename}` : filename;
 }
 
-function buildLegacyHashNotePath(
-  conversation: any,
-  opts?: { folderByKindId?: Record<string, unknown>; defaultFolder?: string },
-) {
+function buildLegacyHashNotePath(conversation: any, opts?: NoteFolderOptions) {
   const c = conversation || {};
   const source = safeString(c.source) || 'unknown';
   const folder = folderForConversation(c, opts || {});
@@ -62,31 +55,32 @@ function buildLegacyHashNotePath(
   return folder ? `${folder}/${filename}` : filename;
 }
 
-type ResolveExistingNotePathInput = {
+type ResolveExistingNotePathInput = NoteFolderOptions & {
   conversation: any;
   client: any;
   noteJsonAccept?: string;
-  folderByKindId?: Record<string, unknown>;
-  defaultFolder?: string;
+  findObsolete?: boolean;
   readSyncnosObject?: (frontmatter: unknown) => any;
 };
 
-async function resolveExistingNotePath({
+async function findExistingNoteInFolder({
   conversation,
   client,
   noteJsonAccept,
   folderByKindId,
   defaultFolder,
+  groupByDomain,
   readSyncnosObject,
-}: ResolveExistingNotePathInput) {
+  requireOwnership = false,
+}: ResolveExistingNotePathInput & { requireOwnership?: boolean }) {
   const convo = conversation || {};
-  const desiredFilePath = buildStableNotePath(convo, { folderByKindId, defaultFolder });
+  const desiredFilePath = buildStableNotePath(convo, { folderByKindId, defaultFolder, groupByDomain });
   const desiredFolder = (() => {
     const p = safeString(desiredFilePath);
     const idx = p.lastIndexOf('/');
     return idx > 0 ? p.slice(0, idx) : '';
   })();
-  const legacyHashFilePath = buildLegacyHashNotePath(convo, { folderByKindId, defaultFolder });
+  const legacyHashFilePath = buildLegacyHashNotePath(convo, { folderByKindId, defaultFolder, groupByDomain });
   const stableId = stableConversationId10(convo);
   const accept = safeString(noteJsonAccept) || 'application/vnd.olrapi.note+json';
 
@@ -131,6 +125,15 @@ async function resolveExistingNotePath({
     };
   }
 
+  function ownsNote(note: any) {
+    const parsed = readSyncnosObject?.(note?.frontmatter);
+    return (
+      parsed?.ok === true &&
+      safeString(parsed.data?.source) === safeString(convo.source) &&
+      safeString(parsed.data?.conversationKey) === safeString(convo.conversationKey)
+    );
+  }
+
   const desiredResult = await tryGetNote(desiredFilePath);
   if (!desiredResult.ok) {
     return {
@@ -141,7 +144,7 @@ async function resolveExistingNotePath({
       error: desiredResult.error,
     };
   }
-  if (desiredResult.found) {
+  if (desiredResult.found && (!requireOwnership || ownsNote(desiredResult.data))) {
     return {
       ok: true,
       desiredFilePath,
@@ -163,7 +166,7 @@ async function resolveExistingNotePath({
         error: legacyResult.error,
       };
     }
-    if (legacyResult.found) {
+    if (legacyResult.found && (!requireOwnership || ownsNote(legacyResult.data))) {
       return {
         ok: true,
         desiredFilePath,
@@ -203,7 +206,9 @@ async function resolveExistingNotePath({
       .filter((entry: string) => !!entry && !entry.endsWith('/') && entry.toLowerCase().endsWith(suffix));
 
     for (const entry of candidates) {
-      const fullPath = entry.includes('/') ? entry : desiredFolder ? `${desiredFolder}/${entry}` : entry;
+      const filename = entry.startsWith(desiredFolder + '/') ? entry.slice(desiredFolder.length + 1) : entry;
+      if (filename.includes('/') || filename.includes('\\') || filename === '.' || filename === '..') continue;
+      const fullPath = `${desiredFolder}/${filename}`;
       if (!fullPath || fullPath === desiredFilePath) continue;
       const candidateResult = await tryGetNote(fullPath);
       if (!candidateResult.ok) {
@@ -217,21 +222,7 @@ async function resolveExistingNotePath({
       }
       if (!candidateResult.found) continue;
 
-      const frontmatter =
-        candidateResult.data &&
-        typeof candidateResult.data === 'object' &&
-        candidateResult.data.frontmatter &&
-        typeof candidateResult.data.frontmatter === 'object'
-          ? candidateResult.data.frontmatter
-          : null;
-      const parsed = readSyncnosObject(frontmatter);
-      if (
-        parsed &&
-        parsed.ok &&
-        parsed.data &&
-        safeString(parsed.data.source) === safeString(convo.source) &&
-        safeString(parsed.data.conversationKey) === safeString(convo.conversationKey)
-      ) {
+      if (ownsNote(candidateResult.data)) {
         return {
           ok: true,
           desiredFilePath,
@@ -252,6 +243,34 @@ async function resolveExistingNotePath({
     matchedBy: 'missing',
     note: null,
   };
+}
+
+async function resolveExistingNotePath(input: ResolveExistingNotePathInput) {
+  const current = await findExistingNoteInFolder(input);
+  if (!current.ok || (current.found && !input.findObsolete)) return current;
+  const otherOptions = { ...input, groupByDomain: !input.groupByDomain };
+  if (buildStableNotePath(input.conversation, otherOptions) === current.desiredFilePath) return current;
+
+  const other = await findExistingNoteInFolder({ ...otherOptions, requireOwnership: true });
+  if (!other.ok) return { ...other, desiredFilePath: current.desiredFilePath };
+  if (!other.found) return current;
+  if (!current.found) return { ...other, desiredFilePath: current.desiredFilePath };
+
+  const metadata = input.readSyncnosObject?.(current.note?.frontmatter);
+  if (
+    metadata?.ok !== true ||
+    safeString(metadata.data?.source) !== safeString(input.conversation?.source) ||
+    safeString(metadata.data?.conversationKey) !== safeString(input.conversation?.conversationKey)
+  ) {
+    return {
+      ok: false,
+      found: false,
+      desiredFilePath: current.desiredFilePath,
+      resolvedFilePath: '',
+      error: { code: 'note_path_conflict', message: 'Obsidian destination is not owned by this SyncNos record.' },
+    };
+  }
+  return { ...current, obsoleteFilePaths: [other.resolvedFilePath] };
 }
 
 export {
