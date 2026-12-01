@@ -21,6 +21,7 @@ import { NotionOAuthSection } from '@ui/settings/sections/NotionOAuthSection';
 import { FeishuOAuthSection } from '@ui/settings/sections/FeishuOAuthSection';
 import { ObsidianSettingsSection } from '@ui/settings/sections/ObsidianSettingsSection';
 import { GitHubSettingsSection } from '@ui/settings/sections/GitHubSettingsSection';
+import { SiyuanSettingsSection } from '@ui/settings/sections/SiyuanSettingsSection';
 
 export type SettingsSceneProps = {
   activeSection: SettingsSectionKey;
@@ -390,6 +391,7 @@ export function SettingsScene(props: SettingsSceneProps) {
         />
       ) : null}
 
+      {activeSection === 'siyuan' ? <SiyuanSettingsSection /> : null}
       {activeSection === 'github' ? (
         <GitHubSettingsSection
           busy={busy}

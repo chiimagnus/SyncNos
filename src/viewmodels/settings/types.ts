@@ -5,6 +5,7 @@ export type SettingsSectionKey =
   | 'aboutyou'
   | 'obsidian'
   | 'github'
+  | 'siyuan'
   | 'general'
   | 'shortcuts'
   | 'cli'
@@ -22,7 +23,7 @@ export const SETTINGS_SECTION_GROUPS: ReadonlyArray<SettingsSectionGroup> = [
   },
   {
     key: 'sync',
-    sections: [{ key: 'notion' }, { key: 'feishu' }, { key: 'obsidian' }, { key: 'github' }],
+    sections: [{ key: 'notion' }, { key: 'feishu' }, { key: 'obsidian' }, { key: 'github' }, { key: 'siyuan' }],
   },
   {
     key: 'data',

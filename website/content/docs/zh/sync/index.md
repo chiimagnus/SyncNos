@@ -1,6 +1,6 @@
 ---
 title: 同步概览
-description: 把本地内容同步到 Notion、Obsidian、飞书或 GitHub。
+description: 把本地内容同步到 Notion、Obsidian、飞书、GitHub 或思源笔记。
 ---
 
 同步是可选的；不连接外部服务也可以正常使用 SyncNos。
@@ -13,6 +13,7 @@ description: 把本地内容同步到 Notion、Obsidian、飞书或 GitHub。
 | [Obsidian](/docs/sync/obsidian/) | 本地 Markdown 笔记，可自定义目录及按域名分类 |
 | [飞书](/docs/sync/feishu/) | 飞书云文档 |
 | [GitHub](/docs/sync/github/) | Markdown 仓库，可自定义目录及按域名分类 |
+| [思源笔记](/docs/sync/siyuan/) | 本地或自托管的块级笔记 |
 
 在设置中选择目标，开启顶部的同步开关，即可配置连接和自动同步。
 关闭后会隐藏相关设置，保留连接和配置，且不会删除已同步内容。

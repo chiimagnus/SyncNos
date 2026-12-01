@@ -88,7 +88,7 @@ describe('open-in machine targets', () => {
     else expect(result.target).toBeUndefined();
   });
 
-  it('resolves all five machine targets with one shared fresh mapping read and no UI closures/internal Obsidian trigger', async () => {
+  it('resolves all six machine targets with one shared fresh mapping read and no UI closures/internal Obsidian trigger', async () => {
     const input = conversation({
       notionPageId: NOTION_A,
       notionWorkspaceSlug: 'workspace',
@@ -105,7 +105,14 @@ describe('open-in machine targets', () => {
     });
 
     const targets = await resolveOpenTargets({ conversation: input, services });
-    expect(targets.map((target) => target.provider)).toEqual(['source', 'notion', 'obsidian', 'feishu', 'github']);
+    expect(targets.map((target) => target.provider)).toEqual([
+      'source',
+      'notion',
+      'obsidian',
+      'feishu',
+      'github',
+      'siyuan',
+    ]);
     expect(services.getSyncMappingByConversation).toHaveBeenCalledTimes(1);
     expect(targets.find((target) => target.provider === 'notion')).toMatchObject({
       available: true,

@@ -2,6 +2,9 @@ export const NOTION_AUTO_SYNC_ENABLED_STORAGE_KEY = 'notion_auto_sync_enabled_v1
 export const OBSIDIAN_AUTO_SYNC_ENABLED_STORAGE_KEY = 'obsidian_auto_sync_enabled_v1' as const;
 export const FEISHU_AUTO_SYNC_ENABLED_STORAGE_KEY = 'feishu_auto_sync_enabled_v1' as const;
 export const GITHUB_AUTO_SYNC_ENABLED_STORAGE_KEY = 'github_auto_sync_enabled_v1' as const;
+export const SIYUAN_AUTO_SYNC_ENABLED_STORAGE_KEY = 'siyuan_auto_sync_enabled_v1' as const;
+export const SIYUAN_AUTO_SYNC_DEBOUNCE_ALARM_NAME = 'auto_sync_siyuan_debounce_v1';
+export const SIYUAN_AUTO_SYNC_QUEUE_STORAGE_KEY = 'siyuan_auto_sync_queue_v1';
 
 export const NOTION_AUTO_SYNC_DEBOUNCE_ALARM_NAME = 'auto_sync_notion_debounce_v1' as const;
 export const OBSIDIAN_AUTO_SYNC_DEBOUNCE_ALARM_NAME = 'auto_sync_obsidian_debounce_v1' as const;

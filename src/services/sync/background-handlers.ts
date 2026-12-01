@@ -3,7 +3,10 @@ import {
   GITHUB_MESSAGE_TYPES,
   NOTION_MESSAGE_TYPES,
   OBSIDIAN_MESSAGE_TYPES,
+  SIYUAN_MESSAGE_TYPES,
 } from '@platform/messaging/message-contracts';
+import type { createSiyuanSyncOrchestrator } from '@services/sync/siyuan/siyuan-sync-orchestrator';
+import { getSiyuanSettings, saveSiyuanSettings } from '@services/sync/siyuan/settings-store';
 import { getNotionConnectionToken } from '@services/sync/notion/auth/token-store';
 import { requireNotionParentPageId } from '@services/sync/notion/settings-store';
 import { getFeishuOAuthToken } from '@services/sync/feishu/auth/token-store';
@@ -67,6 +70,38 @@ function toSyncErrorResponse(router: AnyRouter, error: unknown) {
 
 function safeString(v: unknown) {
   return String(v == null ? '' : v).trim();
+}
+
+export function registerSiyuanHandlers(
+  router: AnyRouter,
+  sync: ReturnType<typeof createSiyuanSyncOrchestrator>,
+  getInstanceId: () => string,
+) {
+  function register(type: string, action: (message: any) => Promise<unknown>) {
+    router.register(type, async (message) => {
+      try {
+        return router.ok(await action(message));
+      } catch (error) {
+        return toSyncErrorResponse(router, error);
+      }
+    });
+  }
+  register(SIYUAN_MESSAGE_TYPES.GET_SETTINGS, getSiyuanSettings);
+  register(SIYUAN_MESSAGE_TYPES.SAVE_SETTINGS, (message) =>
+    sync.runExclusiveMaintenance(() => saveSiyuanSettings(message)),
+  );
+  register(SIYUAN_MESSAGE_TYPES.TEST_CONNECTION, async () => ({ notebooks: await sync.testConnection() }));
+  register(SIYUAN_MESSAGE_TYPES.LIST_NOTEBOOKS, async () => ({ notebooks: await sync.listNotebooks() }));
+  register(SIYUAN_MESSAGE_TYPES.GET_SYNC_STATUS, sync.getSyncStatus);
+  register(SIYUAN_MESSAGE_TYPES.CLEAR_SYNC_STATUS, sync.clearSyncStatus);
+  register(SIYUAN_MESSAGE_TYPES.SYNC_CONVERSATIONS, async (message) => {
+    const gateError = await ensureSyncProviderEnabled('siyuan');
+    if (gateError) throw Object.assign(new Error('sync provider disabled'), { extra: gateError });
+    const conversationIds = normalizeSyncConversationIds(message?.conversationIds);
+    if (!conversationIds.length) throw Object.assign(new Error('no conversationIds'), { code: 'invalid_argument' });
+    const jobId = await sync.startSync({ conversationIds, instanceId: getInstanceId() });
+    return { started: true, provider: 'siyuan', jobId };
+  });
 }
 
 function buildObsidianPreflightFailure(preflight: any) {

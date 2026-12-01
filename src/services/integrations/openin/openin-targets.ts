@@ -15,8 +15,10 @@ import {
 } from '@services/integrations/openin/obsidian-open-target';
 import { isSyncProviderEnabled } from '@services/sync/sync-provider-gate';
 import { sanitizeHttpUrl } from '@services/url-cleaning/http-url';
+import { readSiyuanContinuity } from '@platform/idb/sync-mapping-record';
+import { getSiyuanSettings, normalizeSiyuanUrl, siyuanTargetKey } from '@services/sync/siyuan/settings-store';
 
-export const OPEN_TARGET_PROVIDERS = ['source', 'notion', 'obsidian', 'feishu', 'github'] as const;
+export const OPEN_TARGET_PROVIDERS = ['source', 'notion', 'obsidian', 'feishu', 'github', 'siyuan'] as const;
 export type OpenTargetProvider = (typeof OPEN_TARGET_PROVIDERS)[number];
 export type OpenTargetKind = 'external-url' | 'obsidian-note';
 export type OpenTargetAvailabilityState =
@@ -231,6 +233,23 @@ async function resolveRequestedTargets({
           'not_synced',
         ),
       );
+      continue;
+    }
+
+    if (provider === 'siyuan') {
+      let url = '';
+      const baseline = readSiyuanContinuity((await mapping())?.mapping);
+      if (baseline) {
+        try {
+          const settings = await getSiyuanSettings();
+          if (baseline.target === (await siyuanTargetKey(settings))) {
+            url = `${normalizeSiyuanUrl(settings.baseUrl)}/?id=${baseline.id}`;
+          }
+        } catch {
+          url = '';
+        }
+      }
+      results.push(externalTarget(provider, url, 'not_synced'));
       continue;
     }
 

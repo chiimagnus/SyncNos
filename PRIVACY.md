@@ -34,7 +34,7 @@ sync mappings, cached images, article comments, and non-sensitive settings, whil
 secrets are excluded. In **Settings → Backup**, the optional
 **Include private data (for migration)** checkbox creates a Full Backup that also contains
 portable long-lived credentials such as Notion OAuth or internal integration tokens, Feishu OAuth
-tokens, a user-configured Feishu client secret, the Obsidian API key, connected GitHub auth tokens,
+tokens, a user-configured Feishu client secret, the Obsidian API key, the SiYuan API token, connected GitHub auth tokens,
 and the Reader TTS AI API key. This option is off by default and is not persisted.
 SyncNos does not add encryption to the Backup ZIP, so a Full Backup must be protected like a
 password file. Transient OAuth/Device
@@ -122,6 +122,12 @@ Feishu OAuth supports two modes:
 Obsidian sync uses the Local REST API plugin on the same computer. The current integration
 accepts a local HTTP endpoint (default `http://127.0.0.1:27123`) and sends the configured API
 key in the authorization header. This path does not require a SyncNos cloud service.
+
+### SiYuan
+
+SiYuan sync sends the selected content and referenced image assets directly to the configured SiYuan kernel.
+The API token remains in extension-local storage, is excluded from ordinary backups, and is included only when the user explicitly exports sensitive data.
+The token is not exposed through the CLI. Use HTTPS for remote kernels.
 
 ### GitHub
 

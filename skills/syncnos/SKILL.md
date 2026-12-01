@@ -1,6 +1,6 @@
 ---
 name: syncnos
-description: "Use the syncnos CLI to capture, search, and manage AI conversations (such as ChatGPT, Claude, and Gemini), web articles, and YouTube/Bilibili video subtitles and page metadata; add comments, create citations, sync to Notion, Obsidian, Feishu, or GitHub, export Markdown/JSON, and back up or restore the local library."
+description: "Use the syncnos CLI to capture, search, and manage AI conversations (such as ChatGPT, Claude, and Gemini), web articles, and YouTube/Bilibili video subtitles and page metadata; add comments, create citations, sync to Notion, Obsidian, Feishu, GitHub, or SiYuan, export Markdown/JSON, and back up or restore the local library."
 ---
 
 # SyncNos

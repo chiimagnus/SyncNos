@@ -5,6 +5,7 @@ const mocks = vi.hoisted(() => ({
   createBackgroundServices: vi.fn(),
   registerConversationHandlers: vi.fn(),
   registerSyncHandlers: vi.fn(),
+  registerSiyuanHandlers: vi.fn(),
   registerWebArticleHandlers: vi.fn(),
   registerChatgptDeepResearchHandlers: vi.fn(),
   registerUiMessageHandlers: vi.fn(),
@@ -40,7 +41,10 @@ vi.mock('@services/bootstrap/background-services.ts', () => ({
 vi.mock('@services/conversations/background/handlers', () => ({
   registerConversationHandlers: mocks.registerConversationHandlers,
 }));
-vi.mock('@services/sync/background-handlers', () => ({ registerSyncHandlers: mocks.registerSyncHandlers }));
+vi.mock('@services/sync/background-handlers', () => ({
+  registerSyncHandlers: mocks.registerSyncHandlers,
+  registerSiyuanHandlers: mocks.registerSiyuanHandlers,
+}));
 vi.mock('@collectors/web/article-fetch-background-handlers', () => ({
   registerWebArticleHandlers: mocks.registerWebArticleHandlers,
 }));
@@ -121,6 +125,7 @@ function createServices() {
       notionScheduler: { flush: vi.fn().mockResolvedValue(undefined) },
       obsidianScheduler: { flush: vi.fn().mockResolvedValue(undefined) },
       feishuScheduler: { flush: vi.fn().mockResolvedValue(undefined) },
+      siyuanScheduler: { flush: vi.fn().mockResolvedValue(undefined) },
       githubScheduler: {
         flush: vi.fn().mockResolvedValue(undefined),
         flushCleanup: vi.fn().mockResolvedValue(undefined),
@@ -146,6 +151,11 @@ function createServices() {
       isRunActive: vi.fn(() => false),
       reconcileStartupSyncJob: () => mocks.reconcileStartupSyncJob('feishu'),
     },
+    siyuanSyncOrchestrator: {
+      runExclusiveMaintenance: vi.fn(),
+      isRunActive: vi.fn(() => false),
+      reconcileStartupSyncJob: () => mocks.reconcileStartupSyncJob('siyuan'),
+    },
     githubSyncOrchestrator: {
       runExclusiveMaintenance: vi.fn(),
       isRunActive: vi.fn(() => false),
@@ -161,6 +171,7 @@ function idleRecoveryProbe() {
       obsidian: { runningJob: null, hasQueuedWork: false },
       feishu: { runningJob: null, hasQueuedWork: false },
       github: { runningJob: null, hasQueuedWork: false },
+      siyuan: { runningJob: null, hasQueuedWork: false },
     },
     imageBackfillHasQueuedWork: false,
     githubCleanupEnabled: false,
@@ -551,14 +562,16 @@ describe('background entrypoint cold start', () => {
     expect(() => callback()).not.toThrow();
     await flushMicrotasks();
 
-    expect(mocks.reconcileStartupSyncJob).toHaveBeenCalledTimes(4);
+    expect(mocks.reconcileStartupSyncJob).toHaveBeenCalledTimes(5);
     expect(mocks.reconcileStartupSyncJob).toHaveBeenCalledWith('obsidian');
     expect(mocks.reconcileStartupSyncJob).toHaveBeenCalledWith('feishu');
     expect(mocks.reconcileStartupSyncJob).toHaveBeenCalledWith('github');
+    expect(mocks.reconcileStartupSyncJob).toHaveBeenCalledWith('siyuan');
     expect(services.autoSync.notionScheduler.flush).toHaveBeenCalledTimes(1);
     expect(services.autoSync.obsidianScheduler.flush).toHaveBeenCalledTimes(1);
     expect(services.autoSync.feishuScheduler.flush).toHaveBeenCalledTimes(1);
     expect(services.autoSync.githubScheduler.flush).toHaveBeenCalledTimes(1);
+    expect(services.autoSync.siyuanScheduler.flush).toHaveBeenCalledTimes(1);
     expect(services.autoSync.githubScheduler.flushCleanup).toHaveBeenCalledTimes(1);
     expect(services.autoSync.imageBackfillScheduler.flush).toHaveBeenCalledTimes(1);
   });

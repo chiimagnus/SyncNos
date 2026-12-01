@@ -2,7 +2,7 @@ import { createBackgroundServices } from '@services/bootstrap/background-service
 import { registerConversationHandlers } from '@services/conversations/background/handlers';
 import { findSavedConversationForPage } from '@services/conversations/data/storage';
 import { registerDataRevisionHandlers } from '@services/data-revisions/background-handlers';
-import { registerSyncHandlers } from '@services/sync/background-handlers';
+import { registerSiyuanHandlers, registerSyncHandlers } from '@services/sync/background-handlers';
 import { createBackgroundRouter } from '@platform/messaging/background-router';
 import { registerWebArticleHandlers } from '@collectors/web/article-fetch-background-handlers';
 import { registerChatgptDeepResearchHandlers } from '@collectors/chatgpt/chatgpt-deep-research-background-handlers';
@@ -105,6 +105,7 @@ export default defineBackground(() => {
   });
   registerPublicSettingsHandlers(router);
   registerOpenTargetHandlers(router);
+  registerSiyuanHandlers(router, services.siyuanSyncOrchestrator, getBackgroundInstanceId);
   registerSyncHandlers(router, {
     getInstanceId: getBackgroundInstanceId,
     notionSyncOrchestrator: services.notionSyncOrchestrator,
@@ -179,6 +180,11 @@ export default defineBackground(() => {
       isRunActive: () => services.githubSyncOrchestrator.isRunActive(),
       reconcile: () => services.githubSyncOrchestrator.reconcileStartupSyncJob(),
       flush: () => services.autoSync.githubScheduler.flush(),
+    },
+    siyuan: {
+      isRunActive: () => services.siyuanSyncOrchestrator.isRunActive(),
+      reconcile: () => services.siyuanSyncOrchestrator.reconcileStartupSyncJob(),
+      flush: () => services.autoSync.siyuanScheduler.flush(),
     },
   } as const;
 

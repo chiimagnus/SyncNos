@@ -44,6 +44,16 @@ export const OBSIDIAN_MESSAGE_TYPES = {
   CLEAR_SYNC_STATUS: 'clearObsidianSyncStatus',
 } as const;
 
+export const SIYUAN_MESSAGE_TYPES = {
+  GET_SETTINGS: 'siyuanGetSettings',
+  SAVE_SETTINGS: 'siyuanSaveSettings',
+  TEST_CONNECTION: 'siyuanTestConnection',
+  LIST_NOTEBOOKS: 'siyuanListNotebooks',
+  SYNC_CONVERSATIONS: 'siyuanSyncConversations',
+  GET_SYNC_STATUS: 'siyuanGetSyncStatus',
+  CLEAR_SYNC_STATUS: 'siyuanClearSyncStatus',
+} as const;
+
 export const FEISHU_MESSAGE_TYPES = {
   GET_AUTH_STATUS: 'getFeishuAuthStatus',
   GET_AUTH_CONFIG: 'feishuGetAuthConfig',
@@ -131,6 +141,7 @@ export const messageContracts = {
   DATA_REVISION_MESSAGE_TYPES,
   NOTION_MESSAGE_TYPES,
   OBSIDIAN_MESSAGE_TYPES,
+  SIYUAN_MESSAGE_TYPES,
   FEISHU_MESSAGE_TYPES,
   GITHUB_MESSAGE_TYPES,
   ARTICLE_MESSAGE_TYPES,
@@ -163,6 +174,7 @@ export type MessageType =
   | DataRevisionMessageType
   | NotionMessageType
   | ObsidianMessageType
+  | (typeof SIYUAN_MESSAGE_TYPES)[keyof typeof SIYUAN_MESSAGE_TYPES]
   | FeishuMessageType
   | GithubMessageType
   | ArticleMessageType

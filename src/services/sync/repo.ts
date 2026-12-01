@@ -3,6 +3,7 @@ import {
   GITHUB_MESSAGE_TYPES,
   NOTION_MESSAGE_TYPES,
   OBSIDIAN_MESSAGE_TYPES,
+  SIYUAN_MESSAGE_TYPES,
 } from '@platform/messaging/message-contracts';
 import { send } from '@platform/runtime/runtime';
 import type { SyncJobStatusResponse, SyncProvider } from '@services/sync/models';
@@ -11,6 +12,7 @@ import { normalizeSyncConversationIds } from '@services/sync/sync-conversation-i
 export type SyncStartAck = {
   provider: SyncProvider;
   started: boolean;
+  jobId?: string;
 };
 
 type ApiError = { message: string; extra: unknown } | null;
@@ -99,3 +101,33 @@ export async function syncGithubConversations(conversationIds: number[]): Promis
   const res = await send<ApiResponse<SyncStartAck>>(GITHUB_MESSAGE_TYPES.SYNC_CONVERSATIONS, { conversationIds: ids });
   return unwrap(res);
 }
+
+export const getSiyuanSyncStatus = async () =>
+  unwrap(await send<ApiResponse<SyncJobStatusResponse>>(SIYUAN_MESSAGE_TYPES.GET_SYNC_STATUS));
+
+export const clearSiyuanSyncStatus = async () =>
+  unwrap(await send<ApiResponse<SyncJobStatusResponse>>(SIYUAN_MESSAGE_TYPES.CLEAR_SYNC_STATUS));
+
+export async function syncSiyuanConversations(conversationIds: number[]): Promise<SyncStartAck> {
+  const ids = normalizeSyncConversationIds(conversationIds);
+  if (!ids.length) throw new Error('No conversations selected');
+  return unwrap(
+    await send<ApiResponse<SyncStartAck>>(SIYUAN_MESSAGE_TYPES.SYNC_CONVERSATIONS, { conversationIds: ids }),
+  );
+}
+
+export type SiyuanSettings = { baseUrl: string; tokenPresent: boolean; notebookId: string; parentId: string };
+type SiyuanNotebookList = { notebooks: { id: string; name: string }[] };
+
+export const getSiyuanConfiguration = async () =>
+  unwrap(await send<ApiResponse<SiyuanSettings>>(SIYUAN_MESSAGE_TYPES.GET_SETTINGS));
+
+export const saveSiyuanConfiguration = async (
+  patch: Partial<Omit<SiyuanSettings, 'tokenPresent'> & { token: string }>,
+) => unwrap(await send<ApiResponse<SiyuanSettings>>(SIYUAN_MESSAGE_TYPES.SAVE_SETTINGS, patch));
+
+export const testSiyuanConnection = async () =>
+  unwrap(await send<ApiResponse<SiyuanNotebookList>>(SIYUAN_MESSAGE_TYPES.TEST_CONNECTION));
+
+export const listSiyuanNotebooks = async () =>
+  unwrap(await send<ApiResponse<SiyuanNotebookList>>(SIYUAN_MESSAGE_TYPES.LIST_NOTEBOOKS));

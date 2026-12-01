@@ -200,12 +200,14 @@ function buildFullNoteMarkdown({
   syncnosObject,
   comments,
   commentTimeZone = 'local',
+  includeFrontmatter = true,
 }: {
   conversation?: any;
   messages?: any[];
   syncnosObject?: any;
   comments?: ArticleCommentDto[];
   commentTimeZone?: CommentTimeZone;
+  includeFrontmatter?: boolean;
 }) {
   const c = conversation || {};
   const url = safeString(c.url);
@@ -217,6 +219,7 @@ function buildFullNoteMarkdown({
     ...(lastActivityAt ? { last_activity_at: lastActivityAt } : null),
     syncnos: syncnosObject || null,
   };
+  const metadata = () => (includeFrontmatter ? buildFrontmatterBlock(frontmatter) : '');
 
   const isArticle = sourceType === 'article';
   if (isArticle) {
@@ -226,7 +229,7 @@ function buildFullNoteMarkdown({
     const commentsMd = buildCommentsMarkdown(comments || [], commentTimeZone);
     const sections: string[] = [];
     sections.push(`## ${ARTICLE_HEADING}`, '', articleMd || '', '', `## ${COMMENTS_HEADING}`, '', commentsMd || '');
-    return buildFrontmatterBlock(frontmatter) + `${sections.join('\n').trim()}\n`;
+    return metadata() + `${sections.join('\n').trim()}\n`;
   }
 
   if (sourceType === 'video') {
@@ -241,11 +244,11 @@ function buildFullNoteMarkdown({
     }
     if (thumbnailUrl) frontmatter.thumbnail_url = thumbnailUrl;
     const videoBody = formatVideoContentMarkdown(c, messages || []);
-    return buildFrontmatterBlock(frontmatter) + (videoBody ? `${videoBody}\n` : '');
+    return metadata() + (videoBody ? `${videoBody}\n` : '');
   }
 
   const messagesMd = buildMessagesMarkdown(messages || []);
-  return buildFrontmatterBlock(frontmatter) + `# ${MESSAGES_HEADING}\n\n` + messagesMd;
+  return metadata() + `# ${MESSAGES_HEADING}\n\n` + messagesMd;
 }
 
 export { buildFullNoteMarkdown };

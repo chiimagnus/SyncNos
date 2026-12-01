@@ -16,6 +16,7 @@ import {
   ITEM_MENTION_MESSAGE_TYPES,
   NOTION_MESSAGE_TYPES,
   OBSIDIAN_MESSAGE_TYPES,
+  SIYUAN_MESSAGE_TYPES,
   OPEN_TARGET_MESSAGE_TYPES,
   SETTINGS_MESSAGE_TYPES,
   UI_MESSAGE_TYPES,
@@ -81,6 +82,7 @@ const SYNC_PROVIDER_MESSAGES = Object.freeze({
   obsidian: { start: OBSIDIAN_MESSAGE_TYPES.SYNC_CONVERSATIONS, status: OBSIDIAN_MESSAGE_TYPES.GET_SYNC_STATUS },
   feishu: { start: FEISHU_MESSAGE_TYPES.SYNC_CONVERSATIONS, status: FEISHU_MESSAGE_TYPES.GET_SYNC_STATUS },
   github: { start: GITHUB_MESSAGE_TYPES.SYNC_CONVERSATIONS, status: GITHUB_MESSAGE_TYPES.GET_SYNC_STATUS },
+  siyuan: { start: SIYUAN_MESSAGE_TYPES.SYNC_CONVERSATIONS, status: SIYUAN_MESSAGE_TYPES.GET_SYNC_STATUS },
 });
 
 type SyncProviderName = keyof typeof SYNC_PROVIDER_MESSAGES;
@@ -471,6 +473,25 @@ export function startCliNativeBridge(router: Router, deps: BridgeDeps = DEFAULT_
     }
     if (method === 'obsidian.test') {
       postBackgroundResult(await router.dispatch({ type: OBSIDIAN_MESSAGE_TYPES.TEST_CONNECTION }, null));
+      return;
+    }
+
+    if (method === 'siyuan.config.get' || method === 'siyuan.test' || method === 'siyuan.notebooks.list') {
+      const type =
+        method === 'siyuan.config.get'
+          ? SIYUAN_MESSAGE_TYPES.GET_SETTINGS
+          : method === 'siyuan.test'
+            ? SIYUAN_MESSAGE_TYPES.TEST_CONNECTION
+            : SIYUAN_MESSAGE_TYPES.LIST_NOTEBOOKS;
+      postBackgroundResult(await router.dispatch({ type }, null));
+      return;
+    }
+    if (method === 'siyuan.config.set') {
+      const message: Record<string, unknown> = { type: SIYUAN_MESSAGE_TYPES.SAVE_SETTINGS };
+      for (const key of ['baseUrl', 'notebookId', 'parentId'] as const) {
+        if (Object.prototype.hasOwnProperty.call(params, key)) message[key] = params[key];
+      }
+      postBackgroundResult(await router.dispatch(message, null));
       return;
     }
 

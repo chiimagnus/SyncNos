@@ -23,6 +23,10 @@ import {
   syncConversations as feishuSyncConversations,
 } from '@services/sync/feishu/feishu-sync-orchestrator.ts';
 import { createGithubSyncOrchestrator } from '@services/sync/github/github-sync-orchestrator';
+import { createSiyuanSyncOrchestrator } from '@services/sync/siyuan/siyuan-sync-orchestrator';
+import { createAutoSyncSchedulerCore, type AutoSyncScheduler } from '@services/sync/auto-sync/auto-sync-scheduler-core';
+import { isSyncProviderEnabled } from '@services/sync/sync-provider-gate';
+import { create, clear, isAlarmsAvailable } from '@platform/alarms/alarms';
 
 import { conversationKinds } from '@services/protocols/conversation-kinds.ts';
 import {
@@ -51,9 +55,12 @@ import {
   NOTION_AUTO_SYNC_ENABLED_STORAGE_KEY,
   OBSIDIAN_AUTO_SYNC_DEBOUNCE_ALARM_NAME,
   OBSIDIAN_AUTO_SYNC_ENABLED_STORAGE_KEY,
+  SIYUAN_AUTO_SYNC_ENABLED_STORAGE_KEY,
+  SIYUAN_AUTO_SYNC_DEBOUNCE_ALARM_NAME,
+  SIYUAN_AUTO_SYNC_QUEUE_STORAGE_KEY,
   type AutoSyncConversationChangedReason,
 } from '@services/sync/auto-sync/auto-sync-keys';
-import { storageGet } from '@services/shared/storage';
+import { storageGet, storageSet } from '@services/shared/storage';
 import {
   AI_CHAT_IMAGE_BACKFILL_ALARM_NAME,
   createImageBackfillScheduler,
@@ -105,11 +112,13 @@ type BackgroundServices = {
   obsidianSyncOrchestrator: ObsidianSyncOrchestrator;
   feishuSyncOrchestrator: FeishuSyncOrchestrator;
   githubSyncOrchestrator: GithubSyncOrchestrator;
+  siyuanSyncOrchestrator: ReturnType<typeof createSiyuanSyncOrchestrator>;
   autoSync: {
     notionScheduler: NotionAutoSyncScheduler;
     obsidianScheduler: ObsidianAutoSyncScheduler;
     feishuScheduler: FeishuAutoSyncScheduler;
     githubScheduler: GithubAutoSyncScheduler;
+    siyuanScheduler: AutoSyncScheduler;
     imageBackfillScheduler: ImageBackfillScheduler;
     onConversationChanged: (conversationId: number, reason: AutoSyncConversationChangedReason) => Promise<void>;
     onRemoteCleanupPending: () => Promise<void>;
@@ -145,6 +154,27 @@ export function createBackgroundServices(deps: { getInstanceId: () => string }):
     reconcileStartupSyncJob: reconcileFeishuStartupSyncJob,
   };
   const githubSyncOrchestrator = createGithubSyncOrchestrator();
+  const siyuanSyncOrchestrator = createSiyuanSyncOrchestrator();
+  const siyuanScheduler = createAutoSyncSchedulerCore({
+    queueStorageKey: SIYUAN_AUTO_SYNC_QUEUE_STORAGE_KEY,
+    enabledStorageKey: SIYUAN_AUTO_SYNC_ENABLED_STORAGE_KEY,
+    alarmName: SIYUAN_AUTO_SYNC_DEBOUNCE_ALARM_NAME,
+    debounceMs: 60_000,
+    maxItems: 200,
+    infra: {
+      now: Date.now,
+      storage: { get: storageGet, set: storageSet },
+      alarms: { isAvailable: isAlarmsAvailable, create, clear },
+    },
+    getInstanceId: deps.getInstanceId,
+    isProviderEnabled: () => isSyncProviderEnabled('siyuan'),
+    syncConversations: async (conversationIds, instanceId) => {
+      const { retryConversationIds } = await siyuanSyncOrchestrator.syncConversations({ conversationIds, instanceId });
+      return { retryConversationIds, retryDelayMs: 300_000 };
+    },
+    getFailureRetryDelayMs: (error) =>
+      (error as { code?: string })?.code === 'siyuan_sync_job_persist_failed' ? 60_000 : null,
+  });
 
   const notionScheduler = createNotionAutoSyncScheduler({
     getInstanceId: deps.getInstanceId,
@@ -165,6 +195,7 @@ export function createBackgroundServices(deps: { getInstanceId: () => string }):
       OBSIDIAN_AUTO_SYNC_ENABLED_STORAGE_KEY,
       FEISHU_AUTO_SYNC_ENABLED_STORAGE_KEY,
       GITHUB_AUTO_SYNC_ENABLED_STORAGE_KEY,
+      SIYUAN_AUTO_SYNC_ENABLED_STORAGE_KEY,
     ]).catch(() => ({}));
     if ((local as any)?.[NOTION_AUTO_SYNC_ENABLED_STORAGE_KEY] === true) {
       void notionScheduler.enqueue(conversationId, reason).catch(() => {});
@@ -178,17 +209,22 @@ export function createBackgroundServices(deps: { getInstanceId: () => string }):
     if ((local as any)?.[GITHUB_AUTO_SYNC_ENABLED_STORAGE_KEY] === true) {
       void githubScheduler.enqueue(conversationId, reason).catch(() => {});
     }
+    if ((local as any)?.[SIYUAN_AUTO_SYNC_ENABLED_STORAGE_KEY] === true) {
+      void siyuanScheduler.enqueue(conversationId, reason).catch(() => {});
+    }
   };
   const imageBackfillScheduler = createImageBackfillScheduler({ onConversationChanged });
 
   return {
     notionSyncOrchestrator,
     githubSyncOrchestrator,
+    siyuanSyncOrchestrator,
     autoSync: {
       notionScheduler,
       obsidianScheduler,
       feishuScheduler,
       githubScheduler,
+      siyuanScheduler,
       imageBackfillScheduler,
       onConversationChanged,
       onRemoteCleanupPending: async () => {
@@ -196,6 +232,10 @@ export function createBackgroundServices(deps: { getInstanceId: () => string }):
       },
       handleAlarm: async (name: string) => {
         const alarmName = String(name || '').trim();
+        if (alarmName === SIYUAN_AUTO_SYNC_DEBOUNCE_ALARM_NAME) {
+          await siyuanScheduler.flush();
+          return;
+        }
         if (alarmName === NOTION_AUTO_SYNC_DEBOUNCE_ALARM_NAME) {
           await notionScheduler.flush();
           return;

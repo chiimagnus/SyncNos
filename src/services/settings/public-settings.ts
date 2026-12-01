@@ -347,6 +347,8 @@ const descriptors: Record<PublicSettingKey, Descriptor> = {
   'provider.feishu.auto-sync': providerAutoSyncDescriptor('feishu'),
   'provider.github.enabled': providerEnabledDescriptor('github'),
   'provider.github.auto-sync': providerAutoSyncDescriptor('github'),
+  'provider.siyuan.enabled': providerEnabledDescriptor('siyuan'),
+  'provider.siyuan.auto-sync': providerAutoSyncDescriptor('siyuan'),
   'reader.prefs': {
     type: 'object',
     default: safeReaderPrefs(DEFAULT_READER_PREFS),

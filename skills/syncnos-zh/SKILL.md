@@ -1,6 +1,6 @@
 ---
 name: syncnos-zh
-description: "使用 syncnos CLI 采集、检索和管理 AI 对话（如 ChatGPT、Claude、Gemini）、网页文章及 YouTube/B 站视频字幕与页面信息，添加评论、生成引用，同步至 Notion、Obsidian、飞书或 GitHub，以及导出 Markdown/JSON、备份与恢复本地资料库。"
+description: "使用 syncnos CLI 采集、检索和管理 AI 对话（如 ChatGPT、Claude、Gemini）、网页文章及 YouTube/B 站视频字幕与页面信息，添加评论、生成引用，同步至 Notion、Obsidian、飞书、GitHub 或思源笔记，以及导出 Markdown/JSON、备份与恢复本地资料库。"
 ---
 
 # SyncNos

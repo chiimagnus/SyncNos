@@ -5,10 +5,8 @@ function toHex(buffer: ArrayBuffer): string {
   return out;
 }
 
-export async function sha256Hex(input: string): Promise<string> {
-  const text = String(input || '');
-  const encoder = new TextEncoder();
-  const data = encoder.encode(text);
+export async function sha256Hex(input: string | ArrayBuffer): Promise<string> {
+  const data = typeof input === 'string' ? new TextEncoder().encode(input) : input;
 
   const subtle = (globalThis as any)?.crypto?.subtle as SubtleCrypto | undefined;
   if (subtle && typeof subtle.digest === 'function') {
