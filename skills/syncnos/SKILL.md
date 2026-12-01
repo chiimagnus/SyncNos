@@ -1,6 +1,6 @@
 ---
 name: syncnos
-description: "Use the syncnos CLI to capture, find, manage, sync, export, or back up content saved by the SyncNos browser extension."
+description: "Use the syncnos CLI to capture, search, and manage AI conversations (such as ChatGPT, Claude, and Gemini), web articles, and YouTube/Bilibili video subtitles and page metadata; add comments, create citations, sync to Notion, Obsidian, Feishu, or GitHub, export Markdown/JSON, and back up or restore the local library."
 ---
 
 # SyncNos
