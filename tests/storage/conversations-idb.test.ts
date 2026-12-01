@@ -8,6 +8,7 @@ import { readDataRevision } from '@services/data-revisions/storage-idb';
 import { resolveCaptureIntegrity } from '@services/shared/capture-integrity';
 import { captureCurrentChatgptConversationViaApi } from '@services/integrations/chatgpt/api-capture';
 import { JSDOM } from 'jsdom';
+import { installCollectorWindowScroll } from '../helpers/collector-window-scroll';
 import { createCollectorEnv } from '@collectors/collector-env';
 import { createClaudeCollectorDef } from '@collectors/claude/claude-collector';
 import { createZaiCollectorDef } from '@collectors/zai/zai-collector';
@@ -326,6 +327,7 @@ describe('conversations storage-idb', () => {
       const dom = new JSDOM(html, {
         url: urls[source as keyof typeof urls],
       });
+      installCollectorWindowScroll(dom.window);
       const env = createCollectorEnv({
         window: dom.window as any,
         document: dom.window.document as any,
@@ -415,6 +417,7 @@ describe('conversations storage-idb', () => {
     </div>`,
       { url: 'https://aistudio.google.com/prompts/failed-regeneration' },
     );
+    installCollectorWindowScroll(dom.window);
     const collector = createGoogleAiStudioCollectorDef(
       createCollectorEnv({
         window: dom.window as any,

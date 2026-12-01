@@ -139,7 +139,9 @@ const resolveManifest: UserManifestFn = (env) => {
       open_in_tab: true,
     },
     commands: {
-      [KEYBOARD_SHORTCUT_COMMAND_IDS.openPopup]: {},
+      [KEYBOARD_SHORTCUT_COMMAND_IDS.openPopup]: {
+        description: '__MSG_commandOpenSyncnosPopupDescription__',
+      },
       [KEYBOARD_SHORTCUT_COMMAND_IDS.captureCurrentPage]: {
         description: '__MSG_commandCaptureCurrentPageDescription__',
       },

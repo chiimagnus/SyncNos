@@ -238,7 +238,7 @@ describe('ConversationsScene narrow comments flow', () => {
       subscribeSidebarClose,
     };
 
-    act(() => {
+    await act(async () => {
       root!.render(
         createElement(ConversationsScene, {
           commentsSidebarRuntime,
@@ -316,7 +316,7 @@ describe('ConversationsScene narrow comments flow', () => {
     expect(document.querySelector('webclipper-threaded-comments-panel')).toBeTruthy();
 
     const commentsEscape = new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
-    act(() => {
+    await act(async () => {
       document.dispatchEvent(commentsEscape);
     });
     expect(commentsEscape.defaultPrevented).toBe(false);
@@ -329,7 +329,7 @@ describe('ConversationsScene narrow comments flow', () => {
     expect(document.querySelector('[aria-label="Conversation detail"]')).toBeTruthy();
 
     const detailEscape = new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
-    act(() => {
+    await act(async () => {
       document.dispatchEvent(detailEscape);
     });
     expect(detailEscape.defaultPrevented).toBe(true);

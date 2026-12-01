@@ -1234,9 +1234,16 @@ describe('backup feedback', () => {
     act(() => pending.click());
     expect(onRecoverOrphanConversation).not.toHaveBeenCalled();
 
+    // React handles the click before it reaches Window. JSDOM cannot open a new document.
+    const observeNativeClick = vi.fn((event: Event) => {
+      expect(event.defaultPrevented).toBe(false);
+      event.preventDefault();
+    });
+    window.addEventListener('click', observeNativeClick, { once: true });
     act(() =>
       recovered.dispatchEvent(new window.MouseEvent('click', { bubbles: true, cancelable: true, ctrlKey: true })),
     );
+    expect(observeNativeClick).toHaveBeenCalledTimes(1);
     expect(currentRoute()).toBe('/settings?section=backup');
     expect(backupNavigationMocks.open).not.toHaveBeenCalled();
   });

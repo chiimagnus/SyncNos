@@ -5,10 +5,11 @@ vi.mock('../../src/ui/i18n', () => ({
   t: (key: string) => key,
 }));
 
-import { mountThreadedCommentsPanel } from '@ui/comments';
-import { getCommentSidebarPanelTestDriver } from '../helpers/comment-sidebar-panel-driver';
+import { act } from 'react';
+import { getCommentSidebarPanelTestDriver, mountCommentsPanelForTest } from '../helpers/comment-sidebar-panel-driver';
 
 function setupDom() {
+  Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', { configurable: true, value: true });
   const dom = new JSDOM('<!doctype html><html><body></body></html>', {
     url: 'https://example.com/',
     pretendToBeVisual: true,
@@ -30,6 +31,7 @@ function setupDom() {
 }
 
 function cleanupDom() {
+  delete (globalThis as any).IS_REACT_ACT_ENVIRONMENT;
   delete (globalThis as any).window;
   delete (globalThis as any).document;
   delete (globalThis as any).navigator;
@@ -71,8 +73,10 @@ describe('Threaded comments panel shortcuts', () => {
     document.body.appendChild(host);
 
     const onSave = vi.fn().mockResolvedValue(undefined);
-    const mounted = mountThreadedCommentsPanel(host, { surface: 'inpage' });
-    getCommentSidebarPanelTestDriver(mounted.api).replaceActionCallbacks({ onSave });
+    const mounted = await mountCommentsPanelForTest(host, { surface: 'inpage' });
+    await act(async () => {
+      getCommentSidebarPanelTestDriver(mounted.api).replaceActionCallbacks({ onSave });
+    });
 
     const panel = host.querySelector('webclipper-threaded-comments-panel') as HTMLElement | null;
     expect(panel).toBeTruthy();
@@ -82,25 +86,31 @@ describe('Threaded comments panel shortcuts', () => {
       '.webclipper-inpage-comments-panel__composer-textarea',
     ) as HTMLTextAreaElement | null;
     expect(textarea).toBeTruthy();
-    textarea!.focus();
+    await act(async () => {
+      textarea!.focus();
+    });
     textarea!.value = 'hello';
-    textarea!.dispatchEvent(new window.Event('input', { bubbles: true, cancelable: true }));
-    await flushReactScheduler();
+    await act(async () => {
+      textarea!.dispatchEvent(new window.Event('input', { bubbles: true, cancelable: true }));
+      await flushReactScheduler();
 
-    textarea!.dispatchEvent(
-      new window.KeyboardEvent('keydown', {
-        key: 'Enter',
-        metaKey: true,
-        bubbles: true,
-        cancelable: true,
-      }),
-    );
-    await flushPromises();
+      textarea!.dispatchEvent(
+        new window.KeyboardEvent('keydown', {
+          key: 'Enter',
+          metaKey: true,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+      await flushPromises();
+    });
 
     expect(onSave).toHaveBeenCalledTimes(1);
     expect(onSave).toHaveBeenCalledWith('hello');
 
-    mounted.cleanup();
+    await act(async () => {
+      mounted.cleanup();
+    });
   });
 
   it('submits a long multi-line highlight-only root while rendering only a preview', async () => {
@@ -109,19 +119,21 @@ describe('Threaded comments panel shortcuts', () => {
     const quoteText = `first line\n${'x'.repeat(240)}`;
 
     const onSave = vi.fn().mockResolvedValue({ ok: true, createdRootId: 2 });
-    const mounted = mountThreadedCommentsPanel(host, { surface: 'inpage' });
+    const mounted = await mountCommentsPanelForTest(host, { surface: 'inpage' });
     const driver = getCommentSidebarPanelTestDriver(mounted.api);
-    driver.replaceActionCallbacks({ onSave });
-    driver.session.setComposerAttachment({
-      quoteText,
-      locator: {
-        v: 1,
-        env: 'app',
-        quote: { type: 'TextQuoteSelector', exact: quoteText },
-        position: { type: 'TextPositionSelector', start: 0, end: quoteText.length },
-      },
+    await act(async () => {
+      driver.replaceActionCallbacks({ onSave });
+      driver.session.setComposerAttachment({
+        quoteText,
+        locator: {
+          v: 1,
+          env: 'app',
+          quote: { type: 'TextQuoteSelector', exact: quoteText },
+          position: { type: 'TextPositionSelector', start: 0, end: quoteText.length },
+        },
+      });
+      await flushReactScheduler();
     });
-    await flushReactScheduler();
 
     const panel = host.querySelector('webclipper-threaded-comments-panel') as HTMLElement;
     const shadow = panel.shadowRoot!;
@@ -132,21 +144,25 @@ describe('Threaded comments panel shortcuts', () => {
     const textarea = shadow.querySelector(
       '.webclipper-inpage-comments-panel__composer-textarea',
     ) as HTMLTextAreaElement;
-    textarea.focus();
-    textarea.dispatchEvent(
-      new window.KeyboardEvent('keydown', {
-        key: 'Enter',
-        metaKey: true,
-        bubbles: true,
-        cancelable: true,
-      }),
-    );
-    await flushPromises();
+    await act(async () => {
+      textarea.focus();
+      textarea.dispatchEvent(
+        new window.KeyboardEvent('keydown', {
+          key: 'Enter',
+          metaKey: true,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+      await flushPromises();
+    });
 
     expect(onSave).toHaveBeenCalledTimes(1);
     expect(onSave).toHaveBeenCalledWith('');
     expect(driver.session.getSnapshot().composerAttachment.quoteText).toBe(quoteText);
-    mounted.cleanup();
+    await act(async () => {
+      mounted.cleanup();
+    });
   });
 
   it('sends reply on Cmd+Enter', async () => {
@@ -154,41 +170,51 @@ describe('Threaded comments panel shortcuts', () => {
     document.body.appendChild(host);
 
     const onReply = vi.fn().mockResolvedValue(undefined);
-    const mounted = mountThreadedCommentsPanel(host, { surface: 'inpage' });
-    getCommentSidebarPanelTestDriver(mounted.api).replaceActionCallbacks({ onReply });
-    getCommentSidebarPanelTestDriver(mounted.api).replaceComments([
-      { id: 1, parentId: null, createdAt: 1000, commentText: 'root' },
-    ]);
+    const mounted = await mountCommentsPanelForTest(host, { surface: 'inpage' });
+    await act(async () => {
+      getCommentSidebarPanelTestDriver(mounted.api).replaceActionCallbacks({ onReply });
+      getCommentSidebarPanelTestDriver(mounted.api).replaceComments([
+        { id: 1, parentId: null, createdAt: 1000, commentText: 'root' },
+      ]);
+    });
 
     const panel = host.querySelector('webclipper-threaded-comments-panel') as HTMLElement | null;
     expect(panel).toBeTruthy();
     const shadow = panel!.shadowRoot!;
-    (shadow.querySelector('.webclipper-inpage-comments-panel__comment') as HTMLElement).click();
-    await flushReactScheduler();
+    await act(async () => {
+      (shadow.querySelector('.webclipper-inpage-comments-panel__comment') as HTMLElement).click();
+      await flushReactScheduler();
+    });
 
     const textarea = shadow.querySelector(
       '.webclipper-inpage-comments-panel__reply-textarea',
     ) as HTMLTextAreaElement | null;
     expect(textarea).toBeTruthy();
-    textarea!.focus();
+    await act(async () => {
+      textarea!.focus();
+    });
     textarea!.value = 'reply';
-    textarea!.dispatchEvent(new window.Event('input', { bubbles: true, cancelable: true }));
-    await flushReactScheduler();
+    await act(async () => {
+      textarea!.dispatchEvent(new window.Event('input', { bubbles: true, cancelable: true }));
+      await flushReactScheduler();
 
-    textarea!.dispatchEvent(
-      new window.KeyboardEvent('keydown', {
-        key: 'Enter',
-        metaKey: true,
-        bubbles: true,
-        cancelable: true,
-      }),
-    );
-    await flushPromises();
+      textarea!.dispatchEvent(
+        new window.KeyboardEvent('keydown', {
+          key: 'Enter',
+          metaKey: true,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+      await flushPromises();
+    });
 
     expect(onReply).toHaveBeenCalledTimes(1);
     expect(onReply).toHaveBeenCalledWith(1, 'reply');
 
-    mounted.cleanup();
+    await act(async () => {
+      mounted.cleanup();
+    });
   });
 
   it('renders replies at the root level and deletes a quoted thread through the existing two-step delete action', async () => {
@@ -196,26 +222,28 @@ describe('Threaded comments panel shortcuts', () => {
     document.body.appendChild(host);
 
     const onDelete = vi.fn().mockResolvedValue(undefined);
-    const mounted = mountThreadedCommentsPanel(host, { surface: 'inpage' });
+    const mounted = await mountCommentsPanelForTest(host, { surface: 'inpage' });
     const driver = getCommentSidebarPanelTestDriver(mounted.api);
-    driver.replaceActionCallbacks({ onDelete });
-    driver.replaceComments([
-      {
-        id: 1,
-        parentId: null,
-        createdAt: 1000,
-        quoteText: 'quoted root',
-        commentText: '',
-        locator: {
-          v: 1,
-          env: 'app',
-          quote: { type: 'TextQuoteSelector', exact: 'quoted root' },
-          position: { type: 'TextPositionSelector', start: 0, end: 11 },
+    await act(async () => {
+      driver.replaceActionCallbacks({ onDelete });
+      driver.replaceComments([
+        {
+          id: 1,
+          parentId: null,
+          createdAt: 1000,
+          quoteText: 'quoted root',
+          commentText: '',
+          locator: {
+            v: 1,
+            env: 'app',
+            quote: { type: 'TextQuoteSelector', exact: 'quoted root' },
+            position: { type: 'TextPositionSelector', start: 0, end: 11 },
+          },
         },
-      },
-      { id: 2, parentId: 1, createdAt: 1100, commentText: 'reply' },
-    ]);
-    await flushReactScheduler();
+        { id: 2, parentId: 1, createdAt: 1100, commentText: 'reply' },
+      ]);
+      await flushReactScheduler();
+    });
 
     const shadow = (host.querySelector('webclipper-threaded-comments-panel') as HTMLElement).shadowRoot!;
     const reply = shadow.querySelector('.webclipper-inpage-comments-panel__reply') as HTMLElement;
@@ -231,8 +259,10 @@ describe('Threaded comments panel shortcuts', () => {
     expect(deleteButton).toBeTruthy();
     expect(deleteButton.dataset.confirm).toBeUndefined();
 
-    deleteButton.click();
-    await flushReactScheduler();
+    await act(async () => {
+      deleteButton.click();
+      await flushReactScheduler();
+    });
     expect(onDelete).not.toHaveBeenCalled();
 
     deleteButton = shadow.querySelector(
@@ -241,12 +271,16 @@ describe('Threaded comments panel shortcuts', () => {
     expect(deleteButton.dataset.confirm).toBe('1');
     expect(deleteButton.getAttribute('aria-label')).toBe('Confirm delete comment note');
 
-    deleteButton.click();
-    await flushReactScheduler();
+    await act(async () => {
+      deleteButton.click();
+      await flushReactScheduler();
+    });
     expect(onDelete).toHaveBeenCalledTimes(1);
     expect(onDelete).toHaveBeenCalledWith(1);
 
-    mounted.cleanup();
+    await act(async () => {
+      mounted.cleanup();
+    });
   });
 
   it('preserves the root draft when the host reports a no-op save', async () => {
@@ -254,29 +288,35 @@ describe('Threaded comments panel shortcuts', () => {
     document.body.appendChild(host);
 
     const onSave = vi.fn().mockResolvedValue(false);
-    const mounted = mountThreadedCommentsPanel(host, { surface: 'inpage' });
-    getCommentSidebarPanelTestDriver(mounted.api).replaceActionCallbacks({ onSave });
+    const mounted = await mountCommentsPanelForTest(host, { surface: 'inpage' });
+    await act(async () => {
+      getCommentSidebarPanelTestDriver(mounted.api).replaceActionCallbacks({ onSave });
+    });
     const shadow = (host.querySelector('webclipper-threaded-comments-panel') as HTMLElement).shadowRoot!;
     const textarea = shadow.querySelector(
       '.webclipper-inpage-comments-panel__composer-textarea',
     ) as HTMLTextAreaElement;
     textarea.value = 'keep root draft';
-    textarea.dispatchEvent(new window.Event('input', { bubbles: true, cancelable: true }));
-    await flushReactScheduler();
+    await act(async () => {
+      textarea.dispatchEvent(new window.Event('input', { bubbles: true, cancelable: true }));
+      await flushReactScheduler();
 
-    (
-      shadow.querySelector(
-        '.webclipper-inpage-comments-panel__reply-composer.is-root .webclipper-inpage-comments-panel__send',
-      ) as HTMLButtonElement
-    ).click();
-    await flushReactScheduler();
+      (
+        shadow.querySelector(
+          '.webclipper-inpage-comments-panel__reply-composer.is-root .webclipper-inpage-comments-panel__send',
+        ) as HTMLButtonElement
+      ).click();
+      await flushReactScheduler();
+    });
 
     expect(onSave).toHaveBeenCalledWith('keep root draft');
     expect(textarea.value).toBe('keep root draft');
     expect((shadow.querySelector('.webclipper-inpage-comments-panel__notice') as HTMLElement).textContent).toContain(
       'Comment was not saved.',
     );
-    mounted.cleanup();
+    await act(async () => {
+      mounted.cleanup();
+    });
   });
 
   it('preserves the reply draft when the host reports a no-op reply', async () => {
@@ -284,30 +324,38 @@ describe('Threaded comments panel shortcuts', () => {
     document.body.appendChild(host);
 
     const onReply = vi.fn().mockResolvedValue(false);
-    const mounted = mountThreadedCommentsPanel(host, { surface: 'inpage' });
+    const mounted = await mountCommentsPanelForTest(host, { surface: 'inpage' });
     const driver = getCommentSidebarPanelTestDriver(mounted.api);
-    driver.replaceActionCallbacks({ onReply });
-    driver.replaceComments([{ id: 1, parentId: null, createdAt: 1000, commentText: 'root' }]);
+    await act(async () => {
+      driver.replaceActionCallbacks({ onReply });
+      driver.replaceComments([{ id: 1, parentId: null, createdAt: 1000, commentText: 'root' }]);
+    });
     const shadow = (host.querySelector('webclipper-threaded-comments-panel') as HTMLElement).shadowRoot!;
-    (shadow.querySelector('.webclipper-inpage-comments-panel__comment') as HTMLElement).click();
-    await flushReactScheduler();
+    await act(async () => {
+      (shadow.querySelector('.webclipper-inpage-comments-panel__comment') as HTMLElement).click();
+      await flushReactScheduler();
+    });
     const textarea = shadow.querySelector('.webclipper-inpage-comments-panel__reply-textarea') as HTMLTextAreaElement;
     textarea.value = 'keep reply draft';
-    textarea.dispatchEvent(new window.Event('input', { bubbles: true, cancelable: true }));
-    await flushReactScheduler();
+    await act(async () => {
+      textarea.dispatchEvent(new window.Event('input', { bubbles: true, cancelable: true }));
+      await flushReactScheduler();
 
-    (
-      shadow.querySelector(
-        '[data-reply-composer-root-id="1"] .webclipper-inpage-comments-panel__send',
-      ) as HTMLButtonElement
-    ).click();
-    await flushReactScheduler();
+      (
+        shadow.querySelector(
+          '[data-reply-composer-root-id="1"] .webclipper-inpage-comments-panel__send',
+        ) as HTMLButtonElement
+      ).click();
+      await flushReactScheduler();
+    });
 
     expect(onReply).toHaveBeenCalledWith(1, 'keep reply draft');
     expect(textarea.value).toBe('keep reply draft');
     expect((shadow.querySelector('.webclipper-inpage-comments-panel__notice') as HTMLElement).textContent).toContain(
       'Reply was not saved.',
     );
-    mounted.cleanup();
+    await act(async () => {
+      mounted.cleanup();
+    });
   });
 });

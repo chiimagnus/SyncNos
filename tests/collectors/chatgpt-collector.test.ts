@@ -1,4 +1,5 @@
 import { JSDOM } from 'jsdom';
+import { setImmediate as nextEventLoopTurn } from 'node:timers/promises';
 import { describe, expect, it, vi } from 'vitest';
 import { hasCacheableChatImageReference } from '@services/conversations/data/image-inline';
 import { resolveCaptureIntegrity } from '@services/shared/capture-integrity';
@@ -443,6 +444,8 @@ async function prepare(def: any, options: any = {}) {
     sleep: async (ms: number) => {
       clock += Math.max(1, ms);
       await sleep?.(ms);
+      // Virtual time must not starve the worker's IPC and timers during long history scans.
+      await nextEventLoopTurn();
     },
   });
 }
@@ -744,6 +747,10 @@ describe('chatgpt current DOM', () => {
 
   it('scans 1000 lazy-loaded turns without duplicate message IDs, scroll reversal or missing boundaries', async () => {
     const test = simulatedLazyChatgptHistory(1000, 5, true, 5, false, 0, true);
+    let eventLoopServiced = false;
+    const heartbeat = nextEventLoopTurn().then(() => {
+      eventLoopServiced = true;
+    });
     const stagedCounts: number[] = [];
     const stagedKeys = new Set<string>();
     const prepared = await prepare(currentDef(test.dom), {
@@ -755,6 +762,9 @@ describe('chatgpt current DOM', () => {
         for (const message of snapshot.messages) stagedKeys.add(message.messageKey);
       },
     });
+    const servicedDuringSweep = eventLoopServiced;
+    await heartbeat;
+    expect(servicedDuringSweep).toBe(true);
     expect(test.getLoaded()).toBe(1000);
     expect(test.getBottomReturns()).toBe(0);
     expect(test.getMovesDuringLoad()).toBe(0);

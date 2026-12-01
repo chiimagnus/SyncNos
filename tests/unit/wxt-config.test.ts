@@ -198,16 +198,17 @@ describe('WXT browser-scoped Vite config', () => {
     }
   });
 
-  it('keeps localized custom-command descriptions resolvable from manifest locales', async () => {
+  it('keeps localized command descriptions resolvable from manifest locales', async () => {
     const manifest = await resolveManifest('chrome');
     expect(manifest.commands?.['capture-current-page']?.description).toBe(
       '__MSG_commandCaptureCurrentPageDescription__',
     );
     expect(manifest.commands?.['open-syncnos-app']?.description).toBe('__MSG_commandOpenSyncnosTabDescription__');
-    expect(manifest.commands?.['_execute_action']?.description).toBeUndefined();
+    expect(manifest.commands?.['_execute_action']?.description).toBe('__MSG_commandOpenSyncnosPopupDescription__');
 
     for (const locale of ['en', 'zh_CN', 'zh_TW'] as const) {
       const messages = loadManifestLocale(locale);
+      expect(messages.commandOpenSyncnosPopupDescription?.message).toBeTruthy();
       expect(messages.commandCaptureCurrentPageDescription?.message).toBeTruthy();
       expect(messages.commandOpenSyncnosTabDescription?.message).toBeTruthy();
     }

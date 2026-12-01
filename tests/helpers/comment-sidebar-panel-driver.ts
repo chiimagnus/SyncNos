@@ -1,5 +1,6 @@
 import { act } from 'react';
 import { flushSync } from 'react-dom';
+import { mountThreadedCommentsPanel } from '@ui/comments';
 
 import type {
   CommentSidebarHostActionCallbacks,
@@ -127,4 +128,12 @@ export function getCommentSidebarPanelTestDriver(api: CommentSidebarPanelApi): C
   const driver = createCommentSidebarPanelTestDriver(api);
   drivers.set(key, driver);
   return driver;
+}
+
+export async function mountCommentsPanelForTest(...args: Parameters<typeof mountThreadedCommentsPanel>) {
+  let mounted!: ReturnType<typeof mountThreadedCommentsPanel>;
+  await act(async () => {
+    mounted = mountThreadedCommentsPanel(...args);
+  });
+  return mounted;
 }

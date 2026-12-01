@@ -5,10 +5,11 @@ vi.mock('../../src/ui/i18n', () => ({
   t: (key: string) => key,
 }));
 
-import { mountThreadedCommentsPanel } from '@ui/comments';
-import { getCommentSidebarPanelTestDriver } from '../helpers/comment-sidebar-panel-driver';
+import { act } from 'react';
+import { getCommentSidebarPanelTestDriver, mountCommentsPanelForTest } from '../helpers/comment-sidebar-panel-driver';
 
 function setupDom() {
+  Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', { configurable: true, value: true });
   const dom = new JSDOM('<!doctype html><html><body></body></html>', {
     url: 'https://example.com/',
     pretendToBeVisual: true,
@@ -27,6 +28,7 @@ function setupDom() {
 }
 
 function cleanupDom() {
+  delete (globalThis as any).IS_REACT_ACT_ENVIRONMENT;
   delete (globalThis as any).window;
   delete (globalThis as any).document;
   delete (globalThis as any).navigator;
@@ -58,18 +60,20 @@ describe('Threaded comments panel ordering', () => {
     cleanupDom();
   });
 
-  it('orders root threads by createdAt descending and replies by createdAt ascending', () => {
+  it('orders root threads by createdAt descending and replies by createdAt ascending', async () => {
     const host = document.createElement('div');
     document.body.appendChild(host);
 
-    const mounted = mountThreadedCommentsPanel(host, { surface: 'inpage' });
-    getCommentSidebarPanelTestDriver(mounted.api).replaceComments([
-      { id: 1, parentId: null, createdAt: 1000, authorName: 'You', quoteText: '', commentText: 'root-old' },
-      { id: 2, parentId: null, createdAt: 2000, authorName: 'You', quoteText: '', commentText: 'root-new' },
-      { id: 3, parentId: 2, createdAt: 1500, authorName: 'You', quoteText: '', commentText: 'reply-old' },
-      { id: 4, parentId: 2, createdAt: 2500, authorName: 'You', quoteText: '', commentText: 'reply-new' },
-      { id: 5, parentId: 1, createdAt: 3000, authorName: 'You', quoteText: '', commentText: 'reply-root1-new' },
-    ]);
+    const mounted = await mountCommentsPanelForTest(host, { surface: 'inpage' });
+    await act(async () => {
+      getCommentSidebarPanelTestDriver(mounted.api).replaceComments([
+        { id: 1, parentId: null, createdAt: 1000, authorName: 'You', quoteText: '', commentText: 'root-old' },
+        { id: 2, parentId: null, createdAt: 2000, authorName: 'You', quoteText: '', commentText: 'root-new' },
+        { id: 3, parentId: 2, createdAt: 1500, authorName: 'You', quoteText: '', commentText: 'reply-old' },
+        { id: 4, parentId: 2, createdAt: 2500, authorName: 'You', quoteText: '', commentText: 'reply-new' },
+        { id: 5, parentId: 1, createdAt: 3000, authorName: 'You', quoteText: '', commentText: 'reply-root1-new' },
+      ]);
+    });
 
     const panel = host.querySelector('webclipper-threaded-comments-panel') as HTMLElement | null;
     expect(panel).toBeTruthy();
@@ -93,26 +97,30 @@ describe('Threaded comments panel ordering', () => {
     ).map((x) => x.textContent?.trim());
     expect(replies).toEqual(['reply-old', 'reply-new']);
 
-    mounted.cleanup();
+    await act(async () => {
+      mounted.cleanup();
+    });
   });
 
-  it('renders an attributed quote root without an empty root-comment row', () => {
+  it('renders an attributed quote root without an empty root-comment row', async () => {
     const host = document.createElement('div');
     document.body.appendChild(host);
-    const mounted = mountThreadedCommentsPanel(host, { surface: 'inpage' });
-    getCommentSidebarPanelTestDriver(mounted.api).replaceComments([
-      {
-        id: 20,
-        parentId: null,
-        createdAt: 1000,
-        authorName: 'Chii',
-        quoteText: 'quoted root',
-        commentText: '',
-        importSource: 'dedao',
-        importKey: 'quote-20',
-      },
-      { id: 21, parentId: 20, createdAt: 1001, authorName: 'Chii', quoteText: '', commentText: 'comment child' },
-    ]);
+    const mounted = await mountCommentsPanelForTest(host, { surface: 'inpage' });
+    await act(async () => {
+      getCommentSidebarPanelTestDriver(mounted.api).replaceComments([
+        {
+          id: 20,
+          parentId: null,
+          createdAt: 1000,
+          authorName: 'Chii',
+          quoteText: 'quoted root',
+          commentText: '',
+          importSource: 'dedao',
+          importKey: 'quote-20',
+        },
+        { id: 21, parentId: 20, createdAt: 1001, authorName: 'Chii', quoteText: '', commentText: 'comment child' },
+      ]);
+    });
 
     const shadow = host.querySelector('webclipper-threaded-comments-panel')?.shadowRoot;
     const thread = shadow!.querySelector('[data-thread-root-id="20"]') as HTMLElement;
@@ -123,18 +131,22 @@ describe('Threaded comments panel ordering', () => {
     expect(thread.querySelectorAll('.webclipper-inpage-comments-panel__comment')).toHaveLength(0);
     expect(thread.querySelector('.webclipper-inpage-comments-panel__reply')?.textContent).toContain('comment child');
 
-    mounted.cleanup();
+    await act(async () => {
+      mounted.cleanup();
+    });
   });
 
-  it('uses the canonical graph for orphan and nested reply placement', () => {
+  it('uses the canonical graph for orphan and nested reply placement', async () => {
     const host = document.createElement('div');
     document.body.appendChild(host);
-    const mounted = mountThreadedCommentsPanel(host, { surface: 'inpage' });
-    getCommentSidebarPanelTestDriver(mounted.api).replaceComments([
-      { id: 10, parentId: 999, createdAt: 1000, authorName: 'You', quoteText: '', commentText: 'orphan-root' },
-      { id: 11, parentId: 10, createdAt: 1100, authorName: 'You', quoteText: '', commentText: 'nested-child' },
-      { id: 12, parentId: 11, createdAt: 1200, authorName: 'You', quoteText: '', commentText: 'nested-grandchild' },
-    ]);
+    const mounted = await mountCommentsPanelForTest(host, { surface: 'inpage' });
+    await act(async () => {
+      getCommentSidebarPanelTestDriver(mounted.api).replaceComments([
+        { id: 10, parentId: 999, createdAt: 1000, authorName: 'You', quoteText: '', commentText: 'orphan-root' },
+        { id: 11, parentId: 10, createdAt: 1100, authorName: 'You', quoteText: '', commentText: 'nested-child' },
+        { id: 12, parentId: 11, createdAt: 1200, authorName: 'You', quoteText: '', commentText: 'nested-grandchild' },
+      ]);
+    });
 
     const shadow = host.querySelector('webclipper-threaded-comments-panel')?.shadowRoot;
     const threads = Array.from(shadow!.querySelectorAll('.webclipper-inpage-comments-panel__thread'));
@@ -142,6 +154,8 @@ describe('Threaded comments panel ordering', () => {
     expect(threads[0].textContent).toContain('orphan-root');
     expect(threads[0].textContent).toContain('nested-child');
     expect(threads[0].textContent).toContain('nested-grandchild');
-    mounted.cleanup();
+    await act(async () => {
+      mounted.cleanup();
+    });
   });
 });

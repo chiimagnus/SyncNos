@@ -177,7 +177,7 @@ describe('ReaderHeaderToolbar', () => {
   });
 
   it('opens only one side submenu on hover and keeps panel buttons clickable', async () => {
-    act(() => {
+    await act(async () => {
       root!.render(
         createElement(ReaderHeaderToolbar, {
           features: { textLayout: true, theme: true, narration: true },
@@ -213,7 +213,7 @@ describe('ReaderHeaderToolbar', () => {
       'tw-justify-between',
     );
 
-    act(() => {
+    await act(async () => {
       (document.querySelector('[data-reader-header-trigger="text"]') as HTMLButtonElement).dispatchEvent(
         pointerEvent('pointerover'),
       );
@@ -229,25 +229,25 @@ describe('ReaderHeaderToolbar', () => {
     expect(textPanel?.querySelector('[data-reader-submenu-back]')).toBeNull();
     expect(document.querySelectorAll('[data-reader-submenu]')).toHaveLength(1);
     expect(document.querySelector('[data-testid="text-layout-action"]')).toBeTruthy();
-    act(() => {
+    await act(async () => {
       (document.querySelector('[data-testid="text-layout-action"]') as HTMLButtonElement).click();
     });
     expect(mocks.update).toHaveBeenCalledWith({ fontSize: 24 });
 
-    act(() => {
+    await act(async () => {
       (document.querySelector('[data-reader-header-trigger="theme"]') as HTMLButtonElement).dispatchEvent(
         pointerEvent('pointerover'),
       );
     });
     expect(document.querySelector('[data-testid="theme-action"]')).toBeTruthy();
     expect(document.querySelector('[data-reader-submenu="theme"]')?.textContent).toBe('theme-action');
-    act(() => {
+    await act(async () => {
       (document.querySelector('[data-testid="theme-action"]') as HTMLButtonElement).click();
     });
     expect(mocks.updateThemeMode).toHaveBeenCalledWith('black');
     expect(mocks.commitPreview).toHaveBeenCalledTimes(1);
 
-    act(() => {
+    await act(async () => {
       (document.querySelector('[data-reader-header-trigger="narration"]') as HTMLButtonElement).dispatchEvent(
         pointerEvent('pointerover'),
       );
@@ -255,10 +255,10 @@ describe('ReaderHeaderToolbar', () => {
     expect(document.querySelector('[data-testid="narration-action"]')).toBeTruthy();
     expect(document.querySelector('[data-reader-submenu="narration"]')?.textContent).toBe('narration-action');
     expect(mocks.commitPreview).toHaveBeenCalledTimes(1);
-    act(() => {
+    await act(async () => {
       (document.querySelector('[data-testid="narration-action"]') as HTMLButtonElement).click();
     });
-    act(() => {
+    await act(async () => {
       (document.querySelector('[aria-label="readerNarrationPlay"]') as HTMLButtonElement).click();
       (document.querySelector('[aria-label="readerNarrationStop"]') as HTMLButtonElement).click();
     });
@@ -449,8 +449,56 @@ describe('ReaderHeaderToolbar', () => {
     }
   });
 
-  it('commits dirty-capable panels on every exit and skips theme-only transitions', () => {
-    act(() => {
+  it.each(['text', 'narration'] as const)(
+    'closes %s with Escape using the current commit handler after a render',
+    async (panel) => {
+      const render = async (commitPreview: () => Promise<void>) => {
+        await act(async () => {
+          root!.render(
+            createElement(ReaderHeaderToolbar, {
+              features: { textLayout: true, theme: true, narration: true },
+              prefs: DEFAULT_READER_PREFS,
+              update: mocks.update,
+              preview: mocks.preview,
+              commitPreview,
+              themeMode: 'system',
+              updateThemeMode: mocks.updateThemeMode,
+              narration: {
+                state: 'idle',
+                isPlaying: false,
+                error: null,
+                webSpeechAvailable: true,
+                pause: vi.fn(),
+                stop: mocks.stop,
+                toggle: mocks.toggle,
+              },
+            }),
+          );
+        });
+      };
+      await render(mocks.commitPreview);
+      const trigger = document.querySelector(`[data-reader-header-trigger="${panel}"]`) as HTMLButtonElement;
+      await act(async () => {
+        trigger.dispatchEvent(pointerEvent('pointerover'));
+      });
+      expect(document.querySelector(`[data-reader-submenu="${panel}"]`)).toBeTruthy();
+      const currentCommit = vi.fn().mockResolvedValue(undefined);
+      await render(currentCommit);
+      mocks.commitPreview.mockClear();
+      const escape = new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+      await act(async () => {
+        document.dispatchEvent(escape);
+      });
+      expect(escape.defaultPrevented).toBe(true);
+      expect(document.querySelector('[data-reader-submenu]')).toBeNull();
+      expect(document.activeElement).toBe(trigger);
+      expect(currentCommit).toHaveBeenCalledTimes(1);
+      expect(mocks.commitPreview).not.toHaveBeenCalled();
+    },
+  );
+
+  it('commits dirty-capable panels on every exit and skips theme-only transitions', async () => {
+    await act(async () => {
       root!.render(
         createElement(ReaderHeaderToolbar, {
           features: { textLayout: true, theme: true, narration: true },
@@ -474,31 +522,31 @@ describe('ReaderHeaderToolbar', () => {
       );
     });
 
-    const clickTrigger = (panel: 'text' | 'theme' | 'narration') => {
-      act(() => {
+    const clickTrigger = async (panel: 'text' | 'theme' | 'narration') => {
+      await act(async () => {
         (document.querySelector(`[data-reader-header-trigger="${panel}"]`) as HTMLButtonElement).dispatchEvent(
           pointerEvent('pointerover'),
         );
       });
     };
 
-    clickTrigger('theme');
-    clickTrigger('text');
+    await clickTrigger('theme');
+    await clickTrigger('text');
     expect(mocks.commitPreview).toHaveBeenCalledTimes(0);
 
-    clickTrigger('narration');
+    await clickTrigger('narration');
     expect(mocks.commitPreview).toHaveBeenCalledTimes(1);
 
-    clickTrigger('text');
+    await clickTrigger('text');
     expect(mocks.commitPreview).toHaveBeenCalledTimes(2);
 
-    act(() => {
+    await act(async () => {
       (document.querySelector('[data-reader-header-trigger="text"]') as HTMLButtonElement).click();
     });
     expect(mocks.commitPreview).toHaveBeenCalledTimes(3);
 
-    clickTrigger('narration');
-    clickTrigger('theme');
+    await clickTrigger('narration');
+    await clickTrigger('theme');
     expect(mocks.commitPreview).toHaveBeenCalledTimes(4);
   });
 });

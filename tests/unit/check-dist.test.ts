@@ -29,7 +29,7 @@ function makeDist() {
     options_ui: { page: 'app.html#/settings', open_in_tab: true },
     default_locale: 'en',
     commands: {
-      _execute_action: {},
+      _execute_action: { description: '__MSG_popupDescription__' },
       'capture-current-page': { description: '__MSG_captureDescription__' },
       'open-syncnos-app': { description: '__MSG_openDescription__' },
     },
@@ -39,6 +39,7 @@ function makeDist() {
     root,
     '_locales/en/messages.json',
     JSON.stringify({
+      popupDescription: { message: 'Open popup' },
       captureDescription: { message: 'Capture page' },
       openDescription: { message: 'Open app' },
     }),
@@ -75,6 +76,28 @@ afterEach(() => {
 });
 
 describe('production dist size guardrails', () => {
+  it('rejects an empty browser action command, which produces a WebKit manifest warning', () => {
+    const root = makeDist();
+    const path = join(root, 'manifest.json');
+    const manifest = JSON.parse(readFileSync(path, 'utf8'));
+    manifest.commands._execute_action = {};
+    put(root, 'manifest.json', JSON.stringify(manifest));
+    const result = check(root);
+    expect(result.status).toBe(1);
+    expect(result.output).toContain('manifest.commands._execute_action.description must use __MSG_*__ localization');
+  });
+
+  it('rejects a missing localized popup command description', () => {
+    const root = makeDist();
+    const messagesPath = '_locales/en/messages.json';
+    const messages = JSON.parse(readFileSync(join(root, messagesPath), 'utf8'));
+    delete messages.popupDescription;
+    put(root, messagesPath, JSON.stringify(messages));
+    const result = check(root);
+    expect(result.status).toBe(1);
+    expect(result.output).toContain('Missing non-empty __MSG_popupDescription__ for _execute_action');
+  });
+
   it('accepts WOFF2 and unrelated custom fonts without stripping assets', () => {
     const root = makeDist();
     put(root, 'assets/KaTeX_Main-Regular-hash.woff2', 'font');

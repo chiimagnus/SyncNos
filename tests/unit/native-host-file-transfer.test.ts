@@ -282,7 +282,7 @@ describe('native host file transfer', () => {
       contract.fileTransfer.chunkBytes,
       7,
     ]);
-    expect(Buffer.concat(chunks.map((frame) => Buffer.from(frame.data, 'base64')))).toEqual(bytes);
+    expect(Buffer.concat(chunks.map((frame) => Buffer.from(frame.data, 'base64'))).equals(bytes)).toBe(true);
     expect(written.find((frame) => frame.kind === contract.frames.fileBegin)).toMatchObject({
       direction: 'host-to-extension',
       totalBytes: bytes.length,

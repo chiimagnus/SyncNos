@@ -3,10 +3,11 @@ import { JSDOM } from 'jsdom';
 
 vi.mock('../../src/ui/i18n', () => ({ t: (key: string) => key }));
 
-import { mountThreadedCommentsPanel } from '@ui/comments';
-import { getCommentSidebarPanelTestDriver } from '../helpers/comment-sidebar-panel-driver';
+import { act } from 'react';
+import { getCommentSidebarPanelTestDriver, mountCommentsPanelForTest } from '../helpers/comment-sidebar-panel-driver';
 
 function setupDom() {
+  Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', { configurable: true, value: true });
   const dom = new JSDOM('<!doctype html><html><body></body></html>', {
     url: 'https://example.com/',
     pretendToBeVisual: true,
@@ -27,6 +28,7 @@ function setupDom() {
 }
 
 function cleanupDom() {
+  delete (globalThis as any).IS_REACT_ACT_ENVIRONMENT;
   delete (globalThis as any).window;
   delete (globalThis as any).document;
   delete (globalThis as any).navigator;
@@ -55,8 +57,10 @@ async function openRootMenu(shadow: ShadowRoot) {
     '.webclipper-inpage-comments-panel__comment .webclipper-inpage-comments-panel__overflow-trigger',
   ) as HTMLButtonElement;
   expect(trigger).toBeTruthy();
-  trigger.click();
-  await flushReactScheduler();
+  await act(async () => {
+    trigger.click();
+    await flushReactScheduler();
+  });
 }
 
 function deleteButton(shadow: ShadowRoot): HTMLButtonElement {
@@ -80,18 +84,22 @@ describe('Threaded comments panel delete confirmation', () => {
     const host = document.createElement('div');
     document.body.appendChild(host);
     const onDelete = vi.fn().mockResolvedValue(undefined);
-    const mounted = mountThreadedCommentsPanel(host, { surface: 'inpage' });
-    getCommentSidebarPanelTestDriver(mounted.api).replaceActionCallbacks({ onDelete });
-    getCommentSidebarPanelTestDriver(mounted.api).replaceComments([
-      { id: 1, parentId: null, createdAt: 1000, commentText: 'root' },
-    ]);
+    const mounted = await mountCommentsPanelForTest(host, { surface: 'inpage' });
+    await act(async () => {
+      getCommentSidebarPanelTestDriver(mounted.api).replaceActionCallbacks({ onDelete });
+      getCommentSidebarPanelTestDriver(mounted.api).replaceComments([
+        { id: 1, parentId: null, createdAt: 1000, commentText: 'root' },
+      ]);
+    });
     const shadow = panelShadow(host);
     await openRootMenu(shadow);
 
     let del = deleteButton(shadow);
     expect(del.textContent).toBe('Delete');
-    del.click();
-    await flushReactScheduler();
+    await act(async () => {
+      del.click();
+      await flushReactScheduler();
+    });
     del = deleteButton(shadow);
     expect(onDelete).not.toHaveBeenCalled();
     expect(confirmSpy).not.toHaveBeenCalled();
@@ -99,73 +107,89 @@ describe('Threaded comments panel delete confirmation', () => {
     expect(del.getAttribute('data-confirm')).toBe('1');
     expect(del.classList.contains('webclipper-btn--danger')).toBe(true);
 
-    del.click();
-    await flushReactScheduler();
+    await act(async () => {
+      del.click();
+      await flushReactScheduler();
+    });
     expect(onDelete).toHaveBeenCalledWith(1);
     expect(confirmSpy).not.toHaveBeenCalled();
 
-    mounted.cleanup();
+    await act(async () => {
+      mounted.cleanup();
+    });
   });
 
   it('keeps quote-root deletion and child-comment deletion on independent ids', async () => {
     const host = document.createElement('div');
     document.body.appendChild(host);
     const onDelete = vi.fn().mockResolvedValue(undefined);
-    const mounted = mountThreadedCommentsPanel(host, { surface: 'inpage' });
-    getCommentSidebarPanelTestDriver(mounted.api).replaceActionCallbacks({ onDelete });
-    getCommentSidebarPanelTestDriver(mounted.api).replaceComments([
-      {
-        id: 10,
-        parentId: null,
-        createdAt: 1000,
-        authorName: 'Chii',
-        quoteText: 'quote',
-        commentText: '',
-        importSource: 'dedao',
-        importKey: 'quote-10',
-      },
-      { id: 11, parentId: 10, createdAt: 1001, authorName: 'Chii', quoteText: '', commentText: 'comment' },
-    ]);
+    const mounted = await mountCommentsPanelForTest(host, { surface: 'inpage' });
+    await act(async () => {
+      getCommentSidebarPanelTestDriver(mounted.api).replaceActionCallbacks({ onDelete });
+      getCommentSidebarPanelTestDriver(mounted.api).replaceComments([
+        {
+          id: 10,
+          parentId: null,
+          createdAt: 1000,
+          authorName: 'Chii',
+          quoteText: 'quote',
+          commentText: '',
+          importSource: 'dedao',
+          importKey: 'quote-10',
+        },
+        { id: 11, parentId: 10, createdAt: 1001, authorName: 'Chii', quoteText: '', commentText: 'comment' },
+      ]);
+    });
     const shadow = panelShadow(host);
 
     const quoteDelete = shadow.querySelector('.webclipper-inpage-comments-panel__quote-delete') as HTMLButtonElement;
     expect(quoteDelete).toBeTruthy();
-    quoteDelete.click();
-    await flushReactScheduler();
-    (shadow.querySelector('.webclipper-inpage-comments-panel__quote-delete') as HTMLButtonElement).click();
-    await flushReactScheduler();
+    await act(async () => {
+      quoteDelete.click();
+      await flushReactScheduler();
+      (shadow.querySelector('.webclipper-inpage-comments-panel__quote-delete') as HTMLButtonElement).click();
+      await flushReactScheduler();
+    });
     expect(onDelete).toHaveBeenLastCalledWith(10);
 
     const replyTrigger = shadow.querySelector(
       '.webclipper-inpage-comments-panel__reply .webclipper-inpage-comments-panel__overflow-trigger',
     ) as HTMLButtonElement;
-    replyTrigger.click();
-    await flushReactScheduler();
-    deleteButton(shadow).click();
-    await flushReactScheduler();
-    deleteButton(shadow).click();
-    await flushReactScheduler();
+    await act(async () => {
+      replyTrigger.click();
+      await flushReactScheduler();
+      deleteButton(shadow).click();
+      await flushReactScheduler();
+      deleteButton(shadow).click();
+      await flushReactScheduler();
+    });
     expect(onDelete).toHaveBeenLastCalledWith(11);
 
-    mounted.cleanup();
+    await act(async () => {
+      mounted.cleanup();
+    });
   });
 
   it('shows a notice and keeps the comment when deletion fails', async () => {
     const host = document.createElement('div');
     document.body.appendChild(host);
     const onDelete = vi.fn().mockRejectedValue(new Error('Delete failed.'));
-    const mounted = mountThreadedCommentsPanel(host, { surface: 'inpage' });
-    getCommentSidebarPanelTestDriver(mounted.api).replaceActionCallbacks({ onDelete });
-    getCommentSidebarPanelTestDriver(mounted.api).replaceComments([
-      { id: 1, parentId: null, createdAt: 1000, commentText: 'root' },
-    ]);
+    const mounted = await mountCommentsPanelForTest(host, { surface: 'inpage' });
+    await act(async () => {
+      getCommentSidebarPanelTestDriver(mounted.api).replaceActionCallbacks({ onDelete });
+      getCommentSidebarPanelTestDriver(mounted.api).replaceComments([
+        { id: 1, parentId: null, createdAt: 1000, commentText: 'root' },
+      ]);
+    });
     const shadow = panelShadow(host);
     await openRootMenu(shadow);
 
-    deleteButton(shadow).click();
-    await flushReactScheduler();
-    deleteButton(shadow).click();
-    await flushReactScheduler();
+    await act(async () => {
+      deleteButton(shadow).click();
+      await flushReactScheduler();
+      deleteButton(shadow).click();
+      await flushReactScheduler();
+    });
 
     expect(onDelete).toHaveBeenCalledWith(1);
     expect(shadow.querySelector('[data-thread-root-id="1"]')).toBeTruthy();
@@ -173,71 +197,95 @@ describe('Threaded comments panel delete confirmation', () => {
       'Delete failed.',
     );
 
-    mounted.cleanup();
+    await act(async () => {
+      mounted.cleanup();
+    });
   });
 
   it('cancels pending confirmation on outside click and ignores Escape', async () => {
     const host = document.createElement('div');
     document.body.appendChild(host);
     const onDelete = vi.fn().mockResolvedValue(undefined);
-    const mounted = mountThreadedCommentsPanel(host, { surface: 'inpage' });
-    getCommentSidebarPanelTestDriver(mounted.api).replaceActionCallbacks({ onDelete });
-    getCommentSidebarPanelTestDriver(mounted.api).replaceComments([
-      { id: 1, parentId: null, createdAt: 1000, commentText: 'root' },
-    ]);
+    const mounted = await mountCommentsPanelForTest(host, { surface: 'inpage' });
+    await act(async () => {
+      getCommentSidebarPanelTestDriver(mounted.api).replaceActionCallbacks({ onDelete });
+      getCommentSidebarPanelTestDriver(mounted.api).replaceComments([
+        { id: 1, parentId: null, createdAt: 1000, commentText: 'root' },
+      ]);
+    });
     const shadow = panelShadow(host);
     await openRootMenu(shadow);
 
-    deleteButton(shadow).click();
-    await flushReactScheduler();
+    await act(async () => {
+      deleteButton(shadow).click();
+      await flushReactScheduler();
+    });
     expect(deleteButton(shadow).textContent).toBe('deleteButton');
 
     const commentBody = shadow.querySelector(
       '.webclipper-inpage-comments-panel__comment-main > .webclipper-inpage-comments-panel__markdown',
     ) as HTMLElement;
-    commentBody.click();
-    await flushReactScheduler();
+    await act(async () => {
+      commentBody.click();
+      await flushReactScheduler();
+    });
     expect(deleteButton(shadow).textContent).toBe('Delete');
 
     await openRootMenu(shadow);
-    deleteButton(shadow).click();
-    await flushReactScheduler();
+    await act(async () => {
+      deleteButton(shadow).click();
+      await flushReactScheduler();
+    });
     expect(deleteButton(shadow).textContent).toBe('deleteButton');
     const surface = shadow.querySelector('.webclipper-inpage-comments-panel__surface') as HTMLElement;
     const escape = new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
-    surface.dispatchEvent(escape);
-    await flushReactScheduler();
+    await act(async () => {
+      surface.dispatchEvent(escape);
+      await flushReactScheduler();
+    });
     expect(escape.defaultPrevented).toBe(false);
     expect(deleteButton(shadow).textContent).toBe('deleteButton');
     expect(onDelete).not.toHaveBeenCalled();
 
-    mounted.cleanup();
+    await act(async () => {
+      mounted.cleanup();
+    });
   });
 
   it('keeps armed state on delete-button pointerdown so the second click deletes', async () => {
     const host = document.createElement('div');
     document.body.appendChild(host);
     const onDelete = vi.fn().mockResolvedValue(undefined);
-    const mounted = mountThreadedCommentsPanel(host, { surface: 'inpage' });
-    getCommentSidebarPanelTestDriver(mounted.api).replaceActionCallbacks({ onDelete });
-    getCommentSidebarPanelTestDriver(mounted.api).replaceComments([
-      { id: 1, parentId: null, createdAt: 1000, commentText: 'root' },
-    ]);
+    const mounted = await mountCommentsPanelForTest(host, { surface: 'inpage' });
+    await act(async () => {
+      getCommentSidebarPanelTestDriver(mounted.api).replaceActionCallbacks({ onDelete });
+      getCommentSidebarPanelTestDriver(mounted.api).replaceComments([
+        { id: 1, parentId: null, createdAt: 1000, commentText: 'root' },
+      ]);
+    });
     const shadow = panelShadow(host);
     await openRootMenu(shadow);
 
-    deleteButton(shadow).click();
-    await flushReactScheduler();
+    await act(async () => {
+      deleteButton(shadow).click();
+      await flushReactScheduler();
+    });
     let del = deleteButton(shadow);
     expect(del.textContent).toBe('deleteButton');
 
     const PointerCtor = (window as any).PointerEvent || window.MouseEvent;
-    del.dispatchEvent(new PointerCtor('pointerdown', { bubbles: true, cancelable: true, composed: true }));
+    await act(async () => {
+      del.dispatchEvent(new PointerCtor('pointerdown', { bubbles: true, cancelable: true, composed: true }));
+    });
     del = deleteButton(shadow);
-    del.click();
-    await flushReactScheduler();
+    await act(async () => {
+      del.click();
+      await flushReactScheduler();
+    });
     expect(onDelete).toHaveBeenCalledWith(1);
 
-    mounted.cleanup();
+    await act(async () => {
+      mounted.cleanup();
+    });
   });
 });

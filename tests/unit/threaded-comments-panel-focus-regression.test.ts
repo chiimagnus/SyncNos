@@ -5,10 +5,11 @@ vi.mock('../../src/ui/i18n', () => ({
   t: (key: string) => key,
 }));
 
-import { mountThreadedCommentsPanel } from '@ui/comments';
-import { getCommentSidebarPanelTestDriver } from '../helpers/comment-sidebar-panel-driver';
+import { act } from 'react';
+import { getCommentSidebarPanelTestDriver, mountCommentsPanelForTest } from '../helpers/comment-sidebar-panel-driver';
 
 function setupDom() {
+  Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', { configurable: true, value: true });
   const dom = new JSDOM('<!doctype html><html><body></body></html>', {
     url: 'https://example.com/',
     pretendToBeVisual: true,
@@ -30,6 +31,7 @@ function setupDom() {
 }
 
 function cleanupDom() {
+  delete (globalThis as any).IS_REACT_ACT_ENVIRONMENT;
   delete (globalThis as any).window;
   delete (globalThis as any).document;
   delete (globalThis as any).navigator;
@@ -70,23 +72,27 @@ describe('Threaded comments panel focus regression', () => {
     const host = document.createElement('div');
     document.body.appendChild(host);
 
-    const mounted = mountThreadedCommentsPanel(host, { surface: 'inpage' });
-    getCommentSidebarPanelTestDriver(mounted.api).replaceComments([]);
+    const mounted = await mountCommentsPanelForTest(host, { surface: 'inpage' });
+    await act(async () => {
+      getCommentSidebarPanelTestDriver(mounted.api).replaceComments([]);
+    });
 
     let nextId = 1;
-    getCommentSidebarPanelTestDriver(mounted.api).replaceActionCallbacks({
-      onSave: async (text) => {
-        const id = nextId++;
-        getCommentSidebarPanelTestDriver(mounted.api).replaceComments([
-          {
-            id,
-            parentId: null,
-            createdAt: Date.now(),
-            commentText: String(text),
-          },
-        ]);
-        return { ok: true, createdRootId: id };
-      },
+    await act(async () => {
+      getCommentSidebarPanelTestDriver(mounted.api).replaceActionCallbacks({
+        onSave: async (text) => {
+          const id = nextId++;
+          getCommentSidebarPanelTestDriver(mounted.api).replaceComments([
+            {
+              id,
+              parentId: null,
+              createdAt: Date.now(),
+              commentText: String(text),
+            },
+          ]);
+          return { ok: true, createdRootId: id };
+        },
+      });
     });
 
     const panel = host.querySelector('webclipper-threaded-comments-panel') as HTMLElement | null;
@@ -98,18 +104,24 @@ describe('Threaded comments panel focus regression', () => {
     ) as HTMLTextAreaElement | null;
     expect(composer).toBeTruthy();
 
-    composer!.dispatchEvent(new window.FocusEvent('focusin', { bubbles: true }));
+    await act(async () => {
+      composer!.dispatchEvent(new window.FocusEvent('focusin', { bubbles: true }));
+    });
     composer!.value = 'hello comment';
-    composer!.dispatchEvent(new window.Event('input', { bubbles: true }));
+    await act(async () => {
+      composer!.dispatchEvent(new window.Event('input', { bubbles: true }));
+    });
 
     const send = shadow.querySelector(
       '.webclipper-inpage-comments-panel__reply-composer.is-root .webclipper-inpage-comments-panel__send',
     ) as HTMLButtonElement | null;
     expect(send).toBeTruthy();
-    send!.click();
+    await act(async () => {
+      send!.click();
 
-    composer!.dispatchEvent(new window.FocusEvent('focusout', { bubbles: true }));
-    await flushPromises();
+      composer!.dispatchEvent(new window.FocusEvent('focusout', { bubbles: true }));
+      await flushPromises();
+    });
 
     const replyTextarea = shadow.querySelector(
       '.webclipper-inpage-comments-panel__thread .webclipper-inpage-comments-panel__reply-textarea',
@@ -117,22 +129,28 @@ describe('Threaded comments panel focus regression', () => {
     expect(replyTextarea).toBeTruthy();
     expect(shadow.activeElement).toBe(replyTextarea);
 
-    mounted.cleanup();
+    await act(async () => {
+      mounted.cleanup();
+    });
   });
 
   it('keeps the reply composer interactive while comments refresh in the background', async () => {
     const host = document.createElement('div');
     document.body.appendChild(host);
 
-    const mounted = mountThreadedCommentsPanel(host, { surface: 'inpage' });
+    const mounted = await mountCommentsPanelForTest(host, { surface: 'inpage' });
     const driver = getCommentSidebarPanelTestDriver(mounted.api);
-    driver.replaceComments([{ id: 1, parentId: null, createdAt: 1, commentText: 'root' }]);
-    await flushReactScheduler();
+    await act(async () => {
+      driver.replaceComments([{ id: 1, parentId: null, createdAt: 1, commentText: 'root' }]);
+      await flushReactScheduler();
+    });
 
     const panel = host.querySelector('webclipper-threaded-comments-panel') as HTMLElement;
     const shadow = panel.shadowRoot!;
-    (shadow.querySelector('.webclipper-inpage-comments-panel__comment') as HTMLElement).click();
-    await flushReactScheduler();
+    await act(async () => {
+      (shadow.querySelector('.webclipper-inpage-comments-panel__comment') as HTMLElement).click();
+      await flushReactScheduler();
+    });
 
     const replyTextarea = shadow.querySelector(
       '.webclipper-inpage-comments-panel__reply-textarea',
@@ -140,22 +158,28 @@ describe('Threaded comments panel focus regression', () => {
     expect(replyTextarea).toBeTruthy();
     expect(shadow.activeElement).toBe(replyTextarea);
 
-    driver.session.updateHost({ loadStatus: 'loading' });
-    await flushReactScheduler();
+    await act(async () => {
+      driver.session.updateHost({ loadStatus: 'loading' });
+      await flushReactScheduler();
+    });
 
     expect(replyTextarea.disabled).toBe(false);
     expect(shadow.activeElement).toBe(replyTextarea);
 
-    driver.session.updateHost({ loadStatus: 'ready' });
-    mounted.cleanup();
+    await act(async () => {
+      driver.session.updateHost({ loadStatus: 'ready' });
+      mounted.cleanup();
+    });
   });
 
   it('focuses the composer after quote text is applied', async () => {
     const host = document.createElement('div');
     document.body.appendChild(host);
 
-    const mounted = mountThreadedCommentsPanel(host, { surface: 'inpage' });
-    getCommentSidebarPanelTestDriver(mounted.api).replaceComments([]);
+    const mounted = await mountCommentsPanelForTest(host, { surface: 'inpage' });
+    await act(async () => {
+      getCommentSidebarPanelTestDriver(mounted.api).replaceComments([]);
+    });
 
     const panel = host.querySelector('webclipper-threaded-comments-panel') as HTMLElement | null;
     expect(panel).toBeTruthy();
@@ -167,11 +191,15 @@ describe('Threaded comments panel focus regression', () => {
     expect(composer).toBeTruthy();
     expect(shadow.activeElement).not.toBe(composer);
 
-    getCommentSidebarPanelTestDriver(mounted.api).updateComposerQuote('Quoted passage');
-    await flushReactScheduler();
+    await act(async () => {
+      getCommentSidebarPanelTestDriver(mounted.api).updateComposerQuote('Quoted passage');
+      await flushReactScheduler();
+    });
 
     expect(shadow.activeElement).toBe(composer);
 
-    mounted.cleanup();
+    await act(async () => {
+      mounted.cleanup();
+    });
   });
 });

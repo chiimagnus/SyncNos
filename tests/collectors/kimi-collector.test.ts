@@ -1,4 +1,5 @@
 import { JSDOM } from 'jsdom';
+import { installCollectorWindowScroll } from '../helpers/collector-window-scroll';
 import { describe, expect, it, vi } from 'vitest';
 
 import normalizeApi from '@services/shared/normalize.ts';
@@ -17,6 +18,7 @@ function setupKimiDom(items: string, url = 'https://www.kimi.com/chat/conv001') 
     </body>`,
     { url, pretendToBeVisual: true },
   );
+  installCollectorWindowScroll(dom.window);
   const scroll = dom.window.document.querySelector('.chat-detail-main') as HTMLElement;
   (scroll as any).scrollTo = ({ top = 0 }: { top?: number }) => {
     scroll.scrollTop = top;
