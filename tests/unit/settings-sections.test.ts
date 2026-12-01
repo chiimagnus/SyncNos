@@ -8,6 +8,11 @@ import { JSDOM } from 'jsdom';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import { decodeConversationLoc } from '@services/shared/conversation-loc';
 import { conversationJumpLinkClassName } from '@ui/settings/ui';
+import { t } from '@i18n';
+import * as syncRepo from '@services/sync/repo';
+import * as providerGate from '@services/sync/sync-provider-gate';
+import * as autoSyncSettings from '@services/sync/auto-sync/auto-sync-settings';
+import { SiyuanSettingsSection } from '@ui/settings/sections/SiyuanSettingsSection';
 
 const backupNavigationMocks = vi.hoisted(() => ({ open: vi.fn() }));
 vi.mock('@viewmodels/conversations/conversations-context', () => ({
@@ -211,6 +216,40 @@ describe('settings section definitions', () => {
 
     act(() => root.unmount());
     cleanupDom();
+  });
+
+  it('keeps only the connection test in the authenticated SiYuan account row', async () => {
+    setupDom();
+    const root = ReactDOM.createRoot(document.getElementById('root')!);
+    const notebookId = '20261130123456-abcdefg';
+    const notebooks = { notebooks: [{ id: notebookId, name: 'Notebook' }] };
+    const spies = [
+      vi.spyOn(syncRepo, 'getSiyuanConfiguration').mockResolvedValue({
+        baseUrl: 'http://127.0.0.1:6806',
+        tokenPresent: true,
+        notebookId,
+        parentId: '',
+      }),
+      vi.spyOn(syncRepo, 'listSiyuanNotebooks').mockResolvedValue(notebooks),
+      vi.spyOn(providerGate, 'isSyncProviderEnabled').mockResolvedValue(true),
+      vi.spyOn(autoSyncSettings, 'isAutoSyncEnabled').mockResolvedValue(false),
+    ];
+    const testConnection = vi.spyOn(syncRepo, 'testSiyuanConnection').mockResolvedValue(notebooks);
+    try {
+      await act(async () => root.render(createElement(SiyuanSettingsSection, { logoUrl: '/icons/siyuan.svg' })));
+      const account = document.querySelector(`section[aria-label="${t('providerSiyuan')}"]`)!;
+      const buttons = [...account.querySelectorAll('button')];
+      expect(buttons.map((button) => button.textContent?.trim())).toEqual([t('test')]);
+      expect(buttons[0].disabled).toBe(false);
+      expect(document.querySelector('input[type="password"]')).not.toBeNull();
+      await act(async () => buttons[0].click());
+      expect(testConnection).toHaveBeenCalledTimes(1);
+    } finally {
+      act(() => root.unmount());
+      testConnection.mockRestore();
+      spies.forEach((spy) => spy.mockRestore());
+      cleanupDom();
+    }
   });
 
   it('wires GitHub connect, pending Device Flow, and connected repository actions without a token input', () => {

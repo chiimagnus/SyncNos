@@ -112,12 +112,6 @@ export function useSiyuanSettings() {
         if (notebookId === settings?.notebookId) return;
         applySettings(await saveSiyuanConfiguration({ notebookId, parentId: '' }));
       }),
-    disconnect: () =>
-      run(async () => {
-        applySettings(await saveSiyuanConfiguration({ token: '' }));
-        setNotebooks([]);
-        setConnected(false);
-      }),
     test: () =>
       run(async () => {
         if (!settings?.notebookId) {

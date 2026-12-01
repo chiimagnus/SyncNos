@@ -1,12 +1,7 @@
 import type { KeyboardEvent } from 'react';
 import { t } from '@i18n';
 import { SettingsDocsLink } from '@ui/settings/SettingsDocsLink';
-import {
-  buttonClassName,
-  dangerButtonClassName,
-  settingsControlWidthClassName,
-  settingsTextInputClassName,
-} from '@ui/settings/ui';
+import { buttonClassName, settingsControlWidthClassName, settingsTextInputClassName } from '@ui/settings/ui';
 import { SelectMenu } from '@ui/shared/SelectMenu';
 import { useSiyuanSettings } from '@viewmodels/settings/useSiyuanSettings';
 import { SettingsFormRow } from './SettingsFormRow';
@@ -51,21 +46,14 @@ export function SiyuanSettingsSection({ logoUrl }: { logoUrl: string }) {
             </span>
           }
         >
-          <div className="tw-flex tw-items-center tw-gap-2">
-            <button
-              type="button"
-              className={buttonClassName}
-              onClick={vm.test}
-              disabled={vm.busy || !vm.settings?.tokenPresent}
-            >
-              {t('test')}
-            </button>
-            {vm.settings?.tokenPresent ? (
-              <button type="button" className={dangerButtonClassName} onClick={vm.disconnect} disabled={vm.busy}>
-                {t('disconnect')}
-              </button>
-            ) : null}
-          </div>
+          <button
+            type="button"
+            className={buttonClassName}
+            onClick={vm.test}
+            disabled={vm.busy || !vm.settings?.tokenPresent}
+          >
+            {t('test')}
+          </button>
         </SettingsFormRow>
         <div className="settings-group-link">
           <SettingsDocsLink path="sync/siyuan" />
