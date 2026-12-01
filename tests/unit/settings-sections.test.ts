@@ -229,8 +229,12 @@ describe('settings section definitions', () => {
         tokenPresent: true,
         notebookId,
         parentId: '',
+        mode: 'database',
       }),
-      vi.spyOn(syncRepo, 'listSiyuanNotebooks').mockResolvedValue(notebooks),
+      vi.spyOn(syncRepo, 'searchSiyuanLocations').mockResolvedValue({
+        items: [{ notebookId, parentId: '', label: 'Notebook /' }],
+        selected: { notebookId, parentId: '', label: 'Notebook /' },
+      }),
       vi.spyOn(providerGate, 'isSyncProviderEnabled').mockResolvedValue(true),
       vi.spyOn(autoSyncSettings, 'isAutoSyncEnabled').mockResolvedValue(false),
     ];

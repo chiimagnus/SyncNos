@@ -116,7 +116,7 @@ export async function syncSiyuanConversations(conversationIds: number[]): Promis
   );
 }
 
-export type SiyuanSettings = { baseUrl: string; tokenPresent: boolean; notebookId: string; parentId: string };
+export type SiyuanSettings = Omit<import('./siyuan/settings-store').SiyuanConfig, 'token'> & { tokenPresent: boolean };
 type SiyuanNotebookList = { notebooks: { id: string; name: string }[] };
 
 export const getSiyuanConfiguration = async () =>
@@ -131,3 +131,13 @@ export const testSiyuanConnection = async () =>
 
 export const listSiyuanNotebooks = async () =>
   unwrap(await send<ApiResponse<SiyuanNotebookList>>(SIYUAN_MESSAGE_TYPES.LIST_NOTEBOOKS));
+
+export const searchSiyuanLocations = async (keyword: string) =>
+  unwrap(
+    await send<
+      ApiResponse<{
+        items: import('./siyuan/settings-store').SiyuanLocation[];
+        selected: import('./siyuan/settings-store').SiyuanLocation | null;
+      }>
+    >(SIYUAN_MESSAGE_TYPES.SEARCH_LOCATIONS, { keyword }),
+  );

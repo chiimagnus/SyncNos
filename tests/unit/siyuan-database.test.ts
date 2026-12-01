@@ -11,12 +11,6 @@ const conversation: Conversation = {
   url: 'https://example.org/chat',
   lastActivityAt: 1796126400000,
 };
-const config = {
-  baseUrl: 'http://127.0.0.1:6806',
-  token: 'test-token',
-  notebookId: '20261130123456-abcdefg',
-  parentId: '',
-};
 const id = '20261130123456-hijklmn';
 const itemID = '20261130123456-abcdefh';
 const primary = { id: '20261130123456-abcdefi', name: '主键', type: 'block' };
@@ -214,14 +208,5 @@ describe('SiYuan native database synchronization', () => {
     expect(await siyuanStableId('a')).toMatch(/^\d{14}-[a-z0-9]{7}$/);
     expect(await siyuanStableId('a')).toBe(await siyuanStableId('a'));
     expect(await siyuanStableId('a')).not.toBe(await siyuanStableId('b'));
-  });
-
-  it('moves an existing document without recreating its content', async () => {
-    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(new Response(JSON.stringify({ code: 0, data: null })));
-    await createSiyuanClient(config, fetcher).move(id, config.notebookId);
-    expect(fetcher).toHaveBeenCalledWith(
-      config.baseUrl + '/api/filetree/moveDocsByID',
-      expect.objectContaining({ body: JSON.stringify({ fromIDs: [id], toID: config.notebookId }) }),
-    );
   });
 });

@@ -1375,6 +1375,9 @@ describe('syncnos CLI instance selection', () => {
         if (request.method === 'feishu.config.set') return { data: { auth: { clientSecretPresent: true } } };
         if (request.method === 'obsidian.config.set') return { data: { apiKeyPresent: true, apiKeyMasked: '***' } };
         if (request.method === 'github.config.set') return { data: { chatAttachmentFolder: 'Shared assets' } };
+        if (request.method === 'siyuan.docs.search')
+          return { data: { items: [{ label: 'Research/Notes' }], selected: null } };
+        if (request.method === 'siyuan.config.set') return { data: { mode: 'document', tokenPresent: true } };
         if (request.method === 'github.auth.poll') return { data: { state: 'pending', userCode: 'ABCD-EFGH' } };
         return null;
       },
@@ -1428,6 +1431,15 @@ describe('syncnos CLI instance selection', () => {
         params: { chatAttachmentFolder: 'Shared assets' },
       });
       expect(githubPath.json.data.chatAttachmentFolder).toBe('Shared assets');
+
+      const locations = await run(['siyuan', 'docs', 'search', 'Research', 'Notes'], runtimeRoot, homeDir);
+      expect(locations.exitCode).toBe(0);
+      expect(instance.requests.at(-1)).toEqual({ method: 'siyuan.docs.search', params: { keyword: 'Research Notes' } });
+      expect(locations.json.data.items).toEqual([{ label: 'Research/Notes' }]);
+      const organization = await run(['siyuan', 'config', 'set', 'mode', 'document'], runtimeRoot, homeDir);
+      expect(organization.exitCode).toBe(0);
+      expect(instance.requests.at(-1)).toEqual({ method: 'siyuan.config.set', params: { mode: 'document' } });
+      expect(organization.json.data).toMatchObject({ mode: 'document', tokenPresent: true });
 
       for (const provider of ['github', 'obsidian']) {
         const enabled = await run([provider, 'config', 'set', 'group-by-domain', 'true'], runtimeRoot, homeDir);

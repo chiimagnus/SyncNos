@@ -69,6 +69,7 @@
     "siyuan.config.get",
     "siyuan.config.set",
     "siyuan.notebooks.list",
+    "siyuan.docs.search",
     "siyuan.test",
     "sync.start",
     "sync.status",

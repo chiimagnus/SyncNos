@@ -2,18 +2,24 @@ import { useEffect, useState } from 'react';
 import { t } from '@i18n';
 import {
   getSiyuanConfiguration,
-  listSiyuanNotebooks,
+  searchSiyuanLocations,
   saveSiyuanConfiguration,
   testSiyuanConnection,
   type SiyuanSettings,
 } from '@services/sync/repo';
+import type { SiyuanLocation, SiyuanMode } from '@services/sync/siyuan/settings-store';
 import { isAutoSyncEnabled, setAutoSyncEnabled } from '@services/sync/auto-sync/auto-sync-settings';
 import { isSyncProviderEnabled, setSyncProviderEnabled } from '@services/sync/sync-provider-gate';
 
 export function useSiyuanSettings() {
   const [settings, setSettings] = useState<SiyuanSettings | null>(null);
-  const [draft, setDraft] = useState({ baseUrl: '', parentId: '', token: '' });
-  const [notebooks, setNotebooks] = useState<Awaited<ReturnType<typeof listSiyuanNotebooks>>['notebooks']>([]);
+  const [draft, setDraft] = useState({ baseUrl: '', token: '' });
+  const [locations, setLocations] = useState<SiyuanLocation[]>([]);
+  const [selectedLocation, setSelectedLocation] = useState<SiyuanLocation | null>(null);
+  const [query, setQuery] = useState('');
+  const [searching, setSearching] = useState(false);
+  const [searchError, setSearchError] = useState('');
+  const [revision, setRevision] = useState(0);
   const [syncEnabled, setEnabled] = useState(false);
   const [autoSyncEnabled, setAutoEnabled] = useState(false);
   const [busy, setBusy] = useState(true);
@@ -23,7 +29,7 @@ export function useSiyuanSettings() {
 
   const applySettings = (config: SiyuanSettings) => {
     setSettings(config);
-    setDraft({ baseUrl: config.baseUrl, parentId: config.parentId, token: '' });
+    setDraft({ baseUrl: config.baseUrl, token: '' });
   };
 
   useEffect(() => {
@@ -39,12 +45,6 @@ export function useSiyuanSettings() {
         applySettings(config);
         setEnabled(enabled);
         setAutoEnabled(autoEnabled);
-        if (enabled && config.tokenPresent) {
-          const result = await listSiyuanNotebooks();
-          if (!active) return;
-          setNotebooks(result.notebooks);
-          setConnected(true);
-        }
       } catch (failure) {
         if (active) setError(failure instanceof Error ? failure.message : t('siyuanSettingsLoadFailed'));
       } finally {
@@ -55,6 +55,38 @@ export function useSiyuanSettings() {
       active = false;
     };
   }, []);
+
+  useEffect(() => {
+    if (!syncEnabled || !settings?.tokenPresent) return;
+    let active = true;
+    setSearching(true);
+    setSearchError('');
+    const timer = setTimeout(
+      () => {
+        void searchSiyuanLocations(query)
+          .then(({ items, selected }) => {
+            if (!active) return;
+            setLocations(items);
+            setSelectedLocation(selected);
+            setConnected(true);
+          })
+          .catch((failure: unknown) => {
+            if (!active) return;
+            setLocations([]);
+            setConnected(false);
+            setSearchError(failure instanceof Error ? failure.message : t('statusError'));
+          })
+          .finally(() => {
+            if (active) setSearching(false);
+          });
+      },
+      query ? 250 : 0,
+    );
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [syncEnabled, settings, query, revision]);
 
   async function run(action: () => Promise<void>) {
     setBusy(true);
@@ -69,33 +101,27 @@ export function useSiyuanSettings() {
     }
   }
 
-  async function discover() {
-    setConnected(false);
-    const result = await listSiyuanNotebooks();
-    setNotebooks(result.notebooks);
-    setConnected(true);
-    if (!result.notebooks.length) setStatus(t('siyuanNoOpenNotebooks'));
-  }
-
   function save(field: keyof typeof draft) {
     if (!settings) return;
     const value = draft[field].trim();
     if (field === 'token' ? !value : value === settings[field]) return;
     return run(async () => {
       const result = await saveSiyuanConfiguration({ [field]: value });
+      setLocations([]);
+      setSelectedLocation(null);
+      setConnected(false);
       applySettings(result);
-      if (field === 'baseUrl' || field === 'token') {
-        setNotebooks([]);
-        setConnected(false);
-        if (result.tokenPresent) await discover();
-      }
     });
   }
 
   return {
     settings,
     draft,
-    notebooks,
+    locations,
+    selectedLocation,
+    query,
+    searching,
+    searchError,
     syncEnabled,
     autoSyncEnabled,
     busy,
@@ -107,28 +133,41 @@ export function useSiyuanSettings() {
       setStatus('');
     },
     save,
-    selectNotebook: (notebookId: string) =>
+    changeQuery: (value: string) => {
+      setQuery(value);
+      setSearching(true);
+    },
+    selectLocation: (location: SiyuanLocation) =>
       run(async () => {
-        if (notebookId === settings?.notebookId) return;
-        applySettings(await saveSiyuanConfiguration({ notebookId, parentId: '' }));
+        const { notebookId, parentId } = location;
+        if (notebookId === settings?.notebookId && parentId === settings.parentId) return;
+        applySettings(await saveSiyuanConfiguration({ notebookId, parentId }));
+        setSelectedLocation(location);
+        setQuery('');
+      }),
+    selectMode: (mode: SiyuanMode) =>
+      run(async () => {
+        if (mode !== settings?.mode) applySettings(await saveSiyuanConfiguration({ mode }));
       }),
     test: () =>
       run(async () => {
+        setConnected(false);
         if (!settings?.notebookId) {
-          await discover();
-          return;
+          const { items, selected } = await searchSiyuanLocations(query);
+          setLocations(items);
+          setSelectedLocation(selected);
+        } else {
+          await testSiyuanConnection();
+          setStatus(t('siyuanConnectionVerified'));
         }
-        const result = await testSiyuanConnection();
-        setNotebooks(result.notebooks);
         setConnected(true);
-        setStatus(t('siyuanConnectionVerified'));
+        setSearchError('');
       }),
-    discover: () => run(discover),
+    discover: () => setRevision((current) => current + 1),
     toggleSync: (enabled: boolean) =>
       run(async () => {
         await setSyncProviderEnabled('siyuan', enabled);
         setEnabled(enabled);
-        if (enabled && settings?.tokenPresent) await discover();
       }),
     toggleAutoSync: (enabled: boolean) =>
       run(async () => {

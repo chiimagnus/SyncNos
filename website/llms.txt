@@ -7,7 +7,7 @@
 - AI 对话：ChatGPT、Claude、Gemini、Google AI Studio、DeepSeek、Kimi、豆包、元宝、Poe、Notion AI、z.ai、Grok
 - 网页与视频：保存网页正文、内容图片、YouTube / Bilibili 字幕与可用页面信息
 - 本地使用：搜索、阅读、划线评论、朗读、大纲、数据概览、$ 插入
-- 输出：同步到 Notion、Obsidian、飞书、GitHub；Obsidian 与 GitHub 支持自定义 Markdown 目录和域名分类；导出 Markdown / JSON 或创建 Backup
+- 输出：同步到 Notion、Obsidian、思源笔记、飞书、GitHub；Obsidian 与 GitHub 支持自定义 Markdown 目录和域名分类；导出 Markdown / JSON 或创建 Backup
 
 ## 安装
 

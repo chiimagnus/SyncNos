@@ -92,6 +92,7 @@ export function registerSiyuanHandlers(
   );
   register(SIYUAN_MESSAGE_TYPES.TEST_CONNECTION, async () => ({ notebooks: await sync.testConnection() }));
   register(SIYUAN_MESSAGE_TYPES.LIST_NOTEBOOKS, async () => ({ notebooks: await sync.listNotebooks() }));
+  register(SIYUAN_MESSAGE_TYPES.SEARCH_LOCATIONS, (message) => sync.searchLocations(safeString(message?.keyword)));
   register(SIYUAN_MESSAGE_TYPES.GET_SYNC_STATUS, sync.getSyncStatus);
   register(SIYUAN_MESSAGE_TYPES.CLEAR_SYNC_STATUS, sync.clearSyncStatus);
   register(SIYUAN_MESSAGE_TYPES.SYNC_CONVERSATIONS, async (message) => {

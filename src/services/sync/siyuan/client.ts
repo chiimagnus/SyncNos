@@ -1,8 +1,8 @@
 import { SIYUAN_ID_PATTERN, SiyuanError, normalizeSiyuanUrl, type getSiyuanConfig } from './settings-store';
 
-type SiyuanConfig = Awaited<ReturnType<typeof getSiyuanConfig>>;
+type SiyuanConfig = Omit<Awaited<ReturnType<typeof getSiyuanConfig>>, 'mode'>;
 type Location = { notebook: string; path: string };
-type Snapshot = { kramdown: string; attrs: Record<string, string>; location: Location };
+type Document = { attrs: Record<string, string>; location: Location };
 
 export function createSiyuanClient(config: SiyuanConfig, fetcher = fetch) {
   const baseUrl = normalizeSiyuanUrl(config.baseUrl);
@@ -12,11 +12,8 @@ export function createSiyuanClient(config: SiyuanConfig, fetcher = fetch) {
     new SiyuanError('siyuan_invalid_target', 'Select an open notebook and a parent document in that notebook.');
   const invalidResponse = () =>
     new SiyuanError('siyuan_invalid_response', 'Unexpected response from the SiYuan kernel.');
-  const conflict = () =>
-    new SiyuanError(
-      'siyuan_conflict',
-      'The SiYuan document changed, moved, or is not owned by this sync. Nothing was overwritten.',
-    );
+  const unavailableId = () =>
+    new SiyuanError('siyuan_document_id_unavailable', 'The document ID is unavailable or belongs to another block.');
 
   async function post<Result>(endpoint: string, body: object = {}, mutation = false): Promise<Result> {
     const form = body instanceof FormData;
@@ -59,7 +56,7 @@ export function createSiyuanClient(config: SiyuanConfig, fetcher = fetch) {
     const envelope = await response.json().catch(() => null);
     if (!envelope || typeof envelope.code !== 'number') throw invalidResponse();
     if (envelope.code !== 0) {
-      if (envelope.data?.reason === 'documentIDConflict') throw conflict();
+      if (envelope.data?.reason === 'documentIDConflict') throw unavailableId();
       if (envelope.data?.reason === 'indexUnavailable' && envelope.data?.commitState === 'none') {
         throw new SiyuanError(
           'siyuan_index_unavailable',
@@ -99,11 +96,41 @@ export function createSiyuanClient(config: SiyuanConfig, fetcher = fetch) {
     if (!Array.isArray(rows)) throw invalidResponse();
     if (!rows.length) return null;
     const [row] = rows;
-    if (rows.length !== 1 || row?.id !== id || row.type !== 'd') throw conflict();
+    if (rows.length !== 1 || row?.id !== id || row.type !== 'd') throw unavailableId();
     if (typeof row.box !== 'string' || typeof row.path !== 'string' || !row.path.endsWith(`/${id}.sy`)) {
       throw invalidResponse();
     }
     return { notebook: row.box, path: row.path };
+  }
+
+  async function searchLocations(keyword: string) {
+    const notebooks = await listNotebooks();
+    const names = new Map(notebooks.map(({ id, name }) => [id, name]));
+    const query = keyword.trim();
+    const items = notebooks
+      .filter(({ name }) => name.toLowerCase().includes(query.toLowerCase()))
+      .map(({ id, name }) => ({ notebookId: id, parentId: '', label: `${name} /` }));
+    if (query) {
+      const docs = await post<{ box: string; path: string; hPath: string }[]>('filetree/searchDocs', { k: query });
+      if (!Array.isArray(docs)) throw invalidResponse();
+      for (const doc of docs) {
+        const parent = typeof doc?.path === 'string' ? doc.path.split('/').at(-1)?.replace(/\.sy$/, '') : '';
+        if (!parent || !SIYUAN_ID_PATTERN.test(parent) || !names.has(doc.box) || typeof doc.hPath !== 'string')
+          continue;
+        if (items.some((item) => item.notebookId === doc.box && item.parentId === parent)) continue;
+        items.push({ notebookId: doc.box, parentId: parent, label: doc.hPath });
+      }
+    }
+    let selected = items.find((item) => item.notebookId === notebookId && item.parentId === parentId) ?? null;
+    if (!selected && names.has(notebookId)) {
+      if (!parentId) selected = { notebookId, parentId, label: `${names.get(notebookId)} /` };
+      else if ((await locate(parentId))?.notebook === notebookId) {
+        const path = await post<string>('filetree/getHPathByID', { id: parentId });
+        if (typeof path !== 'string' || !path.startsWith('/')) throw invalidResponse();
+        selected = { notebookId, parentId, label: `${names.get(notebookId)}${path}` };
+      }
+    }
+    return { items, selected };
   }
 
   async function checkTarget() {
@@ -114,30 +141,32 @@ export function createSiyuanClient(config: SiyuanConfig, fetcher = fetch) {
     return notebooks;
   }
 
-  async function snapshot(id: string, allowedParents = [parentId]): Promise<Snapshot | null> {
+  async function document(id: string): Promise<Document | null> {
     const location = await locate(id);
     if (!location) return null;
-    const segments = location.path.split('/').filter(Boolean);
-    if (location.notebook !== notebookId || !allowedParents.includes(segments.at(-2) || '')) throw conflict();
-    const [block, attrs] = await Promise.all([
-      post<{ id: string; kramdown: string }>('block/getBlockKramdown', { id }),
-      post<Record<string, string>>('attr/getBlockAttrs', { id }),
-    ]);
-    if (
-      block?.id !== id ||
-      typeof block.kramdown !== 'string' ||
-      attrs?.id !== id ||
-      attrs.type !== 'doc' ||
-      Object.values(attrs).some((value) => typeof value !== 'string')
-    )
+    const attrs = await post<Record<string, string>>('attr/getBlockAttrs', { id });
+    if (attrs?.id !== id || attrs.type !== 'doc' || Object.values(attrs).some((value) => typeof value !== 'string')) {
       throw invalidResponse();
-    return { kramdown: block.kramdown, attrs, location };
+    }
+    return { attrs, location };
+  }
+
+  async function snapshot(id: string) {
+    const current = await document(id);
+    if (!current) return null;
+    const segments = current.location.path.split('/').filter(Boolean);
+    if (current.location.notebook !== notebookId || (segments.at(-2) || '') !== parentId) throw unavailableId();
+    const block = await post<{ id: string; kramdown: string }>('block/getBlockKramdown', { id });
+    if (block?.id !== id || typeof block.kramdown !== 'string') throw invalidResponse();
+    return { ...current, kramdown: block.kramdown };
   }
 
   return {
     baseUrl,
     listNotebooks,
+    searchLocations,
     checkTarget,
+    document,
     snapshot,
     post,
     async create(id: string, title: string, markdown: string, documentParent = parentId) {
@@ -154,9 +183,6 @@ export function createSiyuanClient(config: SiyuanConfig, fetcher = fetch) {
         true,
       );
       if (result?.id !== id) throw invalidResponse();
-    },
-    async move(id: string, documentParent: string) {
-      await post('filetree/moveDocsByID', { fromIDs: [id], toID: documentParent }, true);
     },
     async update(id: string, markdown: string) {
       await post('block/updateBlock', { id, dataType: 'markdown', data: markdown, lockType: true }, true);

@@ -486,9 +486,15 @@ export function startCliNativeBridge(router: Router, deps: BridgeDeps = DEFAULT_
       postBackgroundResult(await router.dispatch({ type }, null));
       return;
     }
+    if (method === 'siyuan.docs.search') {
+      postBackgroundResult(
+        await router.dispatch({ type: SIYUAN_MESSAGE_TYPES.SEARCH_LOCATIONS, keyword: params.keyword }, null),
+      );
+      return;
+    }
     if (method === 'siyuan.config.set') {
       const message: Record<string, unknown> = { type: SIYUAN_MESSAGE_TYPES.SAVE_SETTINGS };
-      for (const key of ['baseUrl', 'notebookId', 'parentId'] as const) {
+      for (const key of ['baseUrl', 'notebookId', 'parentId', 'mode'] as const) {
         if (Object.prototype.hasOwnProperty.call(params, key)) message[key] = params[key];
       }
       postBackgroundResult(await router.dispatch(message, null));

@@ -17,28 +17,22 @@ import { createSyncJobStore } from '@services/sync/sync-job-store';
 import { createSyncRunOwnership } from '@services/sync/sync-run-ownership';
 import { createSiyuanClient } from './client';
 import { createSiyuanDatabaseWriter, siyuanDatabaseProjection, siyuanStableId } from './database';
-import { getSiyuanConfig, SiyuanError, siyuanDestination, siyuanTargetKey } from './settings-store';
+import { getSiyuanConfig, SiyuanError, siyuanDestination, siyuanTargetKey, type SiyuanMode } from './settings-store';
 
 const provider = 'siyuan' as const;
 const createJobError = () =>
   new SiyuanError('siyuan_sync_job_persist_failed', 'Could not save the SiYuan sync job.', true);
-const conflict = () =>
-  new SiyuanError(
-    'siyuan_conflict',
-    'The SiYuan document was changed, removed or is not verified. Nothing was overwritten.',
-  );
+const SIYUAN_SYNC_KEY_ATTR = 'custom-syncnos-key';
+const PRESERVED_DOC_SYSTEM_ATTRS = new Set(['bookmark', 'name', 'alias', 'memo']);
 
 type RunInput = { conversationIds?: readonly number[]; instanceId?: string; jobId?: string };
 type Client = ReturnType<typeof createSiyuanClient>;
-type Snapshot = NonNullable<Awaited<ReturnType<Client['snapshot']>>>;
+type Document = NonNullable<Awaited<ReturnType<Client['document']>>>;
 
-async function snapshotHash({ location, attrs, kramdown }: Snapshot) {
-  // Database membership is separate from document content and may change while recovering a row write.
-  const documentAttrs = Object.entries(attrs)
-    .filter(([key]) => key !== 'av-names' && key !== 'custom-avs')
-    .sort();
-  const documentKramdown = kramdown.replace(/\{: [^\n]*\}\s*$/, (ial) => ial.replace(/ custom-avs="[^"]*"/g, ''));
-  return sha256Hex(JSON.stringify([location.notebook, location.path, documentAttrs, documentKramdown]));
+function extractPreservedDocAttrs(attrs: Record<string, string>) {
+  return Object.fromEntries(
+    Object.entries(attrs).filter(([key]) => key.startsWith('custom-') || PRESERVED_DOC_SYSTEM_ATTRS.has(key)),
+  );
 }
 
 function documentTitle(title: string) {
@@ -81,6 +75,7 @@ export function createSiyuanSyncOrchestrator(
     destination: string,
     parentId: string,
     databaseWriter: ReturnType<typeof createSiyuanDatabaseWriter>,
+    mode: SiyuanMode,
     conversationId: number,
     lifecycle: ReturnType<typeof createSyncJobLifecycle>,
   ) {
@@ -109,18 +104,62 @@ export function createSiyuanSyncOrchestrator(
         if (attached.updated > 0) {
           row = await deps.storage.getSyncMappingByConversation(conversationId);
           if (!row || row.conversation.source !== source || row.conversation.conversationKey !== conversationKey)
-            throw conflict();
+            throw new SiyuanError('siyuan_missing_identity', 'Conversation identity changed during sync.', true);
         }
       }
       comments = parseArticleCommentDtos(await deps.storage.getArticleCommentsByConversationId(conversationId));
     }
     const title = documentTitle(row.conversation.title || '');
     const projection = siyuanDatabaseProjection(row.conversation);
-    const database = await databaseWriter.ensure(projection);
-    const allowedParents = [parentId, database.docId];
-    const before = await client.snapshot(id, allowedParents);
-    const beforeHash = before ? await snapshotHash(before) : null;
-    if (beforeHash !== (previous?.remoteHash ?? null) || !!previous !== !!before) throw conflict();
+    const databaseId = await databaseWriter.documentId(projection);
+    const before = await client.document(id);
+    const syncKey = `${source}:${conversationKey}`;
+    if (before && !previous && before.attrs[SIYUAN_SYNC_KEY_ATTR] !== syncKey) {
+      throw new SiyuanError('siyuan_document_id_unavailable', 'The document ID is not owned by this sync.');
+    }
+    // Keep the original placement, including user moves, when the organization preference changes.
+    const inDatabase = before ? before.location.path.split('/').at(-2) === databaseId : mode === 'database';
+    const database = inDatabase ? await databaseWriter.ensure(projection) : null;
+    const documentParent = database?.docId ?? parentId;
+    const metadata = {
+      [SIYUAN_SYNC_KEY_ATTR]: syncKey,
+      ...(database
+        ? {}
+        : {
+            'custom-syncnos-source': source,
+            ...Object.fromEntries(
+              projection.fields.map((field) => [
+                `custom-syncnos-${field.name
+                  .toLowerCase()
+                  .replace(/[^a-z0-9]+/g, '-')
+                  .replace(/-$/, '')}`,
+                field.value == null
+                  ? ''
+                  : field.type === 'date'
+                    ? new Date(Number(field.value)).toISOString()
+                    : String(field.value),
+              ]),
+            ),
+          }),
+    };
+    const verify = async () => {
+      const current = await client.document(id);
+      if (!current) throw new SiyuanError('siyuan_readback_failed', 'SiYuan did not confirm the document write.', true);
+      return current;
+    };
+    async function syncMetadata(current: Document, preserved: Record<string, string> = {}) {
+      const attrs = { ...preserved, ...metadata };
+      const patch = Object.fromEntries(
+        Object.entries(attrs).filter(([key, value]) => (current.attrs[key] || '') !== value),
+      );
+      if (!Object.keys(patch).length) return false;
+      await client.post('attr/setBlockAttrs', { id, attrs: patch }, true);
+      const confirmed = await verify();
+      if (Object.entries(patch).some(([key, value]) => (confirmed.attrs[key] || '') !== value)) {
+        throw new SiyuanError('siyuan_readback_failed', 'SiYuan did not confirm the document properties.', true);
+      }
+      return true;
+    }
     const markdown = buildFullNoteMarkdown({
       conversation: row.conversation,
       messages,
@@ -154,10 +193,10 @@ export function createSiyuanSyncOrchestrator(
     }
     const warnings = missing.size ? [{ code: 'image_missing', message: 'Some images were unavailable.' }] : [];
     const contentHash = await sha256Hex(JSON.stringify([title, markdown, [...slots]]));
-    if (before && previous?.contentHash === contentHash && before.location.path.split('/').at(-2) === database.docId) {
-      const changed = await databaseWriter.syncRow(database, id, projection);
-      if (!changed) return { mode: 'no_changes', warnings };
-      return { mode: 'synced', warnings };
+    if (before && previous?.contentHash === contentHash) {
+      const changed = await syncMetadata(before);
+      const rowChanged = database ? await databaseWriter.syncRow(database, id, projection) : false;
+      return { mode: changed || rowChanged ? 'synced' : 'no_changes', warnings };
     }
 
     await lifecycle.setItem(conversationId, { currentStage: 'writing_remote' });
@@ -169,22 +208,18 @@ export function createSiyuanSyncOrchestrator(
       return missing.has(assetTarget) ? { replacement: '[Image unavailable]' } : null;
     });
     if (before) {
-      const current = await client.snapshot(id, allowedParents);
-      if (!current || (await snapshotHash(current)) !== beforeHash) throw conflict();
       await client.update(id, body);
       if (before.attrs.title !== title) await client.rename(id, title);
-      if (current.location.path.split('/').at(-2) !== database.docId) await client.move(id, database.docId);
     } else {
-      await client.create(id, title, body, database.docId);
+      await client.create(id, title, body, documentParent);
     }
-    const confirmed = await client.snapshot(id, [database.docId]);
-    if (!confirmed || confirmed.attrs.title !== title) {
-      throw new SiyuanError('siyuan_readback_failed', 'SiYuan did not confirm the document write.');
-    }
-    await deps.storage.patchSyncMapping(conversationId, {
-      siyuan: { target, id, remoteHash: await snapshotHash(confirmed), contentHash },
-    });
-    await databaseWriter.syncRow(database, id, projection);
+    const confirmed = await verify();
+    if (confirmed.attrs.title !== title)
+      throw new SiyuanError('siyuan_readback_failed', 'SiYuan did not confirm the document title.');
+    // Record the completed body before updating independently recoverable properties.
+    await deps.storage.patchSyncMapping(conversationId, { siyuan: { target, id, contentHash } });
+    await syncMetadata(confirmed, before ? extractPreservedDocAttrs(before.attrs) : {});
+    if (database) await databaseWriter.syncRow(database, id, projection);
     return { mode: 'synced', warnings };
   }
 
@@ -229,6 +264,7 @@ export function createSiyuanSyncOrchestrator(
             destination,
             config.parentId,
             databaseWriter,
+            config.mode,
             conversationId,
             lifecycle,
           );
@@ -259,6 +295,9 @@ export function createSiyuanSyncOrchestrator(
     },
     async listNotebooks() {
       return deps.createClient(await deps.getConfig()).listNotebooks();
+    },
+    async searchLocations(keyword: string) {
+      return deps.createClient(await deps.getConfig()).searchLocations(keyword);
     },
     syncConversations: (input: RunInput) => ownership.startRun(() => run(input)),
     startSync: (input: RunInput) =>

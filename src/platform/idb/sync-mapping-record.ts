@@ -34,18 +34,12 @@ function asRecord(value: unknown): SyncMappingRecord {
 }
 
 export function readSiyuanContinuity(source: unknown) {
-  const { id, target, remoteHash, contentHash } = asRecord(asRecord(source).siyuan);
+  const { id, target, contentHash } = asRecord(asRecord(source).siyuan);
   const digest = (value: unknown): value is string => typeof value === 'string' && /^[0-9a-f]{64}$/.test(value);
-  if (
-    typeof id !== 'string' ||
-    !/^\d{14}-[a-z0-9]{7}$/.test(id) ||
-    !digest(target) ||
-    !digest(remoteHash) ||
-    !digest(contentHash)
-  ) {
+  if (typeof id !== 'string' || !/^\d{14}-[a-z0-9]{7}$/.test(id) || !digest(target) || !digest(contentHash)) {
     return null;
   }
-  return { id, target, remoteHash, contentHash };
+  return { id, target, contentHash };
 }
 
 function replaceSiyuanContinuity(target: SyncMappingRecord, source: unknown) {

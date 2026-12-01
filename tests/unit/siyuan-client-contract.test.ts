@@ -37,6 +37,36 @@ describe('SiYuan kernel client contract', () => {
     );
   });
 
+  it('searches open notebooks and documents by name, deduplicates results, and resolves the selected path', async () => {
+    const closedId = '20261130123456-abcdefh';
+    const fetcher = vi.fn<typeof fetch>(async (url) => {
+      const path = String(url).split('/api/')[1];
+      if (path === 'notebook/lsNotebooks')
+        return ok({
+          notebooks: [
+            { id: notebookId, name: 'Research', closed: false },
+            { id: closedId, name: 'Research closed', closed: true },
+          ],
+        });
+      if (path === 'filetree/searchDocs')
+        return ok([
+          { box: notebookId, path: `/${id}.sy`, hPath: 'Research/Child' },
+          { box: notebookId, path: `/${id}.sy`, hPath: 'Research/Child' },
+          { box: closedId, path: `/${id}.sy`, hPath: 'Closed/Child' },
+          { box: notebookId, path: '/', hPath: 'Research/' },
+        ]);
+      if (path === 'sqlite/flushTransaction') return ok(null);
+      if (path === 'query/sql') return ok([{ id, type: 'd', box: notebookId, path: `/${id}.sy` }]);
+      if (path === 'filetree/getHPathByID') return ok('/Child');
+      throw new Error(path);
+    });
+    const client = createSiyuanClient({ ...config, parentId: id }, fetcher);
+    const root = { notebookId, parentId: '', label: 'Research /' };
+    const child = { notebookId, parentId: id, label: 'Research/Child' };
+    expect(await client.searchLocations('Research')).toEqual({ items: [root, child], selected: child });
+    expect(await client.searchLocations('')).toEqual({ items: [root], selected: child });
+  });
+
   it('uses a fixed ID and an explicit parent when creating a document', async () => {
     const fetcher = vi.fn<typeof fetch>().mockResolvedValue(ok({ id }));
     await createSiyuanClient(config, fetcher).create(id, 'A / B', '# Content');
@@ -81,6 +111,8 @@ describe('SiYuan kernel client contract', () => {
       .mockResolvedValueOnce(new Response(JSON.stringify({ code: -1, data: { reason: 'documentIDConflict' } })));
     const client = createSiyuanClient(config, fetcher);
     await expect(client.listNotebooks()).rejects.toMatchObject({ code: 'siyuan_unauthorized' });
-    await expect(client.create(id, 'Title', 'Content')).rejects.toMatchObject({ code: 'siyuan_conflict' });
+    await expect(client.create(id, 'Title', 'Content')).rejects.toMatchObject({
+      code: 'siyuan_document_id_unavailable',
+    });
   });
 });

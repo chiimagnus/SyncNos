@@ -95,10 +95,13 @@ const databaseError = () =>
 
 export function createSiyuanDatabaseWriter(client: Client, destination: string) {
   const databases = new Map<string, Database>();
+  const identityFor = (projection: Projection) =>
+    JSON.stringify(['syncnos-siyuan-database-v1', destination, projection.kind]);
+  const documentId = (projection: Projection) => siyuanStableId(`${identityFor(projection)}:document`);
   async function ensure(projection: Projection): Promise<Database> {
     const cached = databases.get(projection.kind);
     if (cached) return cached;
-    const identity = JSON.stringify(['syncnos-siyuan-database-v1', destination, projection.kind]);
+    const identity = identityFor(projection);
     const [docId, avId, blockId] = await Promise.all(
       ['document', 'database', 'block'].map((role) => siyuanStableId(`${identity}:${role}`)),
     );
@@ -281,5 +284,5 @@ export function createSiyuanDatabaseWriter(client: Client, destination: string) 
     }
     return changed;
   }
-  return { ensure, syncRow };
+  return { documentId, ensure, syncRow };
 }

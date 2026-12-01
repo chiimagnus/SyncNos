@@ -49,6 +49,7 @@ export const SIYUAN_MESSAGE_TYPES = {
   SAVE_SETTINGS: 'siyuanSaveSettings',
   TEST_CONNECTION: 'siyuanTestConnection',
   LIST_NOTEBOOKS: 'siyuanListNotebooks',
+  SEARCH_LOCATIONS: 'siyuanSearchLocations',
   SYNC_CONVERSATIONS: 'siyuanSyncConversations',
   GET_SYNC_STATUS: 'siyuanGetSyncStatus',
   CLEAR_SYNC_STATUS: 'siyuanClearSyncStatus',

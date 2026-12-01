@@ -8,6 +8,7 @@ export const SIYUAN_STORAGE_KEYS = {
   token: 'siyuan_token_v1',
   notebookId: 'siyuan_notebook_id_v1',
   parentId: 'siyuan_parent_id_v1',
+  mode: 'siyuan_mode_v1',
 } as const;
 export const SIYUAN_ID_PATTERN = /^\d{14}-[a-z0-9]{7}$/;
 
@@ -41,7 +42,9 @@ export function normalizeSiyuanUrl(value: string): string {
   }
 }
 
-type SiyuanConfig = Record<keyof typeof SIYUAN_STORAGE_KEYS, string>;
+export type SiyuanMode = 'database' | 'document';
+export type SiyuanConfig = Record<Exclude<keyof typeof SIYUAN_STORAGE_KEYS, 'mode'>, string> & { mode: SiyuanMode };
+export type SiyuanLocation = { notebookId: string; parentId: string; label: string };
 
 export function siyuanDestination(config: Pick<SiyuanConfig, 'notebookId' | 'parentId'>) {
   return JSON.stringify([config.notebookId, config.parentId]);
@@ -59,6 +62,7 @@ export async function getSiyuanConfig(): Promise<SiyuanConfig> {
     token: read(SIYUAN_STORAGE_KEYS.token),
     notebookId: read(SIYUAN_STORAGE_KEYS.notebookId),
     parentId: read(SIYUAN_STORAGE_KEYS.parentId),
+    mode: read(SIYUAN_STORAGE_KEYS.mode) === 'document' ? 'document' : 'database',
   };
 }
 
@@ -76,6 +80,9 @@ function normalizeSiyuanSettingsPatch(input: Partial<Record<keyof SiyuanConfig, 
     const text = value.trim();
     if ((field === 'notebookId' || field === 'parentId') && text && !SIYUAN_ID_PATTERN.test(text)) {
       throw new SiyuanError('siyuan_invalid_target', 'Enter a valid SiYuan notebook or document ID.');
+    }
+    if (field === 'mode' && text !== 'database' && text !== 'document') {
+      throw new SiyuanError('siyuan_invalid_mode', 'Choose database or document mode.');
     }
     if (field === 'token' && text && !/^[!-~]+$/.test(text)) {
       throw new SiyuanError('siyuan_invalid_token', 'Enter a valid SiYuan API token.');
@@ -100,9 +107,18 @@ export function readSiyuanBackupSettings(values: Record<string, unknown>) {
 
 export async function saveSiyuanSettings(input: Partial<Record<keyof SiyuanConfig, unknown>>) {
   const patch = normalizeSiyuanSettingsPatch(input);
-  if (SIYUAN_STORAGE_KEYS.baseUrl in patch && !(SIYUAN_STORAGE_KEYS.token in patch)) {
+  if (SIYUAN_STORAGE_KEYS.baseUrl in patch || SIYUAN_STORAGE_KEYS.notebookId in patch) {
     const current = await getSiyuanConfig();
-    if (current.baseUrl !== patch[SIYUAN_STORAGE_KEYS.baseUrl]) patch[SIYUAN_STORAGE_KEYS.token] = '';
+    if (SIYUAN_STORAGE_KEYS.baseUrl in patch && current.baseUrl !== patch[SIYUAN_STORAGE_KEYS.baseUrl]) {
+      if (!(SIYUAN_STORAGE_KEYS.token in patch)) patch[SIYUAN_STORAGE_KEYS.token] = '';
+      if (!(SIYUAN_STORAGE_KEYS.notebookId in patch)) patch[SIYUAN_STORAGE_KEYS.notebookId] = '';
+      if (!(SIYUAN_STORAGE_KEYS.parentId in patch)) patch[SIYUAN_STORAGE_KEYS.parentId] = '';
+    } else if (
+      SIYUAN_STORAGE_KEYS.notebookId in patch &&
+      current.notebookId !== patch[SIYUAN_STORAGE_KEYS.notebookId]
+    ) {
+      if (!(SIYUAN_STORAGE_KEYS.parentId in patch)) patch[SIYUAN_STORAGE_KEYS.parentId] = '';
+    }
   }
   if (Object.keys(patch).length) await storageSet(patch);
   return getSiyuanSettings();

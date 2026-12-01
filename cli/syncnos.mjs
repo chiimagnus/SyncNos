@@ -571,7 +571,7 @@ function providerConfigPatch(provider, keyInput, value) {
       'article-attachment-folder': 'articleAttachmentFolder',
       'video-attachment-folder': 'videoAttachmentFolder',
     },
-    siyuan: { 'base-url': 'baseUrl', 'notebook-id': 'notebookId', 'parent-id': 'parentId' },
+    siyuan: { 'base-url': 'baseUrl', 'notebook-id': 'notebookId', 'parent-id': 'parentId', mode: 'mode' },
   };
   const target = maps[provider]?.[key];
   if (!target) throw codedError('usage_error', `Unknown ${provider} config key: ${key}`, EXIT.usage);
@@ -760,8 +760,8 @@ function usage(platform = process.platform) {
     '  github config get|set <key> <value>',
     '    keys: repository, branch, {chat,article,video}-folder, {chat,article,video}-attachment-folder, group-by-domain (true|false)',
     '  github test|init',
-    '  siyuan config get | siyuan config set <base-url|notebook-id|parent-id> <value>',
-    '  siyuan notebooks list | siyuan test (set the API token in extension settings)',
+    '  siyuan config get | siyuan config set <base-url|notebook-id|parent-id|mode> <value>',
+    '  siyuan notebooks list | siyuan docs search [keyword...] | siyuan test (set the API token in extension settings)',
     `  sync <conversation-id> [...] --to ${[...SYNC_PROVIDERS].join('|')} [--no-wait] [--timeout <seconds>]`,
     `  sync status --provider ${[...SYNC_PROVIDERS].join('|')}`,
     '  settings schema',
@@ -1414,6 +1414,12 @@ export async function runCli(
 
       if (provider === 'siyuan' && section === 'notebooks' && action === 'list' && options.positionals.length === 2) {
         writeResult(stdout, envelopeOk(await requestProvider('siyuan.notebooks.list')), options.human);
+        return EXIT.success;
+      }
+
+      if (provider === 'siyuan' && section === 'docs' && action === 'search') {
+        const keyword = options.positionals.slice(2).join(' ').trim();
+        writeResult(stdout, envelopeOk(await requestProvider('siyuan.docs.search', { keyword })), options.human);
         return EXIT.success;
       }
 
