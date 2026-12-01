@@ -109,7 +109,7 @@ describe('CLI file transfer host/extension roundtrip', () => {
         data: { format: 'markdown', conversationCount: 1, path: outputPath, byteSize: payload.length },
       });
       expect(payload.length).toBeGreaterThan(1024 * 1024);
-      expect(await readFile(outputPath)).toEqual(payload);
+      expect((await readFile(outputPath)).equals(payload)).toBe(true);
       const chunks = linked.extensionPosted.filter((frame) => frame.kind === contract.frames.fileChunk);
       expect(chunks).toHaveLength(5);
       expect(chunks.map((frame) => frame.seq)).toEqual([0, 1, 2, 3, 4]);
@@ -129,7 +129,7 @@ describe('CLI file transfer host/extension roundtrip', () => {
     const payload = Buffer.alloc(contract.fileTransfer.chunkBytes * 4 + 23, 0x5a);
     await writeFile(inputPath, payload);
     fileMocks.importBackupBlob.mockImplementation(async (blob: Blob) => {
-      expect(Buffer.from(await blob.arrayBuffer())).toEqual(payload);
+      expect(Buffer.from(await blob.arrayBuffer()).equals(payload)).toBe(true);
       return { conversationsAdded: 2, messagesAdded: 3 };
     });
 
