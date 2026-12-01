@@ -28,6 +28,7 @@ import { InpageSection } from '../../src/ui/settings/sections/InpageSection';
 import { KeyboardShortcutsSection } from '../../src/ui/settings/sections/KeyboardShortcutsSection';
 import { CliIntegrationSection } from '../../src/ui/settings/sections/CliIntegrationSection';
 import { ObsidianSettingsSection } from '../../src/ui/settings/sections/ObsidianSettingsSection';
+import { SiyuanSettingsSection } from '../../src/ui/settings/sections/SiyuanSettingsSection';
 import { GitHubSettingsSection } from '../../src/ui/settings/sections/GitHubSettingsSection';
 import { SettingsSidebarNav } from '../../src/ui/settings/SettingsSidebarNav';
 import { buildSettingsDocsUrl } from '../../src/ui/settings/SettingsDocsLink';
@@ -56,6 +57,8 @@ describe('settings section definitions', () => {
     );
     expect(buildSettingsDocsUrl('sync/github', 'en')).toBe('https://chiimagnus.github.io/SyncNos/docs/en/sync/github/');
     expect(buildSettingsDocsUrl('sync/github', 'zh')).toBe('https://chiimagnus.github.io/SyncNos/docs/sync/github/');
+    expect(buildSettingsDocsUrl('sync/siyuan', 'en')).toBe('https://chiimagnus.github.io/SyncNos/docs/en/sync/siyuan/');
+    expect(buildSettingsDocsUrl('sync/siyuan', 'zh')).toBe('https://chiimagnus.github.io/SyncNos/docs/sync/siyuan/');
   });
 
   it('keeps the flattened settings navigation order stable', () => {
@@ -66,6 +69,7 @@ describe('settings section definitions', () => {
       'notion',
       'feishu',
       'obsidian',
+      'siyuan',
       'github',
       'backup',
       'aboutyou',
@@ -106,7 +110,7 @@ describe('settings section definitions', () => {
   it('groups sections into preferences, integrations, data, and about', () => {
     expect(SETTINGS_SECTION_GROUPS.map((group) => group.sections.map((section) => section.key))).toEqual([
       ['general', 'shortcuts', 'cli'],
-      ['notion', 'feishu', 'obsidian', 'github'],
+      ['notion', 'feishu', 'obsidian', 'siyuan', 'github'],
       ['backup', 'aboutyou'],
       ['aboutme'],
     ]);
@@ -123,18 +127,18 @@ describe('settings section definitions', () => {
     const groups = Array.from(document.querySelectorAll('nav .settings-nav-group'));
     expect(groups).toHaveLength(4);
     expect(document.querySelector('.settings-sidebar')?.firstElementChild?.tagName).toBe('NAV');
-    expect(document.querySelectorAll('.settings-sidebar img')).toHaveLength(4);
+    expect(document.querySelectorAll('.settings-sidebar img')).toHaveLength(5);
     expect(document.querySelector('.settings-sidebar__close')).toBeNull();
-    expect(groups.map((group) => group.querySelectorAll('button').length)).toEqual([3, 4, 2, 1]);
+    expect(groups.map((group) => group.querySelectorAll('button').length)).toEqual([3, 5, 2, 1]);
     expect(groups.slice(0, 3).map((group) => group.querySelector('h2')?.textContent)).toEqual([
       'Preferences',
       'Sync services',
       'Data',
     ]);
     expect(document.querySelector('[aria-current="page"]')?.textContent).toBe('General');
-    expect(document.querySelectorAll('nav button svg, nav button img')).toHaveLength(10);
+    expect(document.querySelectorAll('nav button svg, nav button img')).toHaveLength(11);
     const icons = Array.from(document.querySelectorAll<HTMLElement>('.settings-nav-icon'));
-    expect(icons).toHaveLength(10);
+    expect(icons).toHaveLength(11);
     expect(icons.every((icon) => !icon.hasAttribute('style'))).toBe(true);
     expect(icons.filter((icon) => icon.querySelector('svg')).length).toBe(6);
     for (const icon of icons) {
@@ -626,6 +630,74 @@ describe('settings section definitions', () => {
       document.querySelector<HTMLInputElement>('input[aria-label="AI Chats Folder · Attachment folder"]')?.value,
     ).toBe('Assets');
     expect(onTest).toHaveBeenCalledTimes(1);
+
+    act(() => root.unmount());
+    cleanupDom();
+  });
+
+  it('wires SiYuan connection test and searchable save location selection', () => {
+    setupDom();
+    const root = ReactDOM.createRoot(document.getElementById('root')!);
+    const onTest = vi.fn();
+    const onSearchLocations = vi.fn();
+    const onSelectLocation = vi.fn();
+
+    const baseProps: Parameters<typeof SiyuanSettingsSection>[0] = {
+      busy: false,
+      syncEnabled: true,
+      autoSyncEnabled: false,
+      apiBaseUrl: 'http://127.0.0.1:6806',
+      apiTokenDraft: '',
+      apiTokenPresent: true,
+      apiTokenMasked: '********************************',
+      location: {
+        notebookId: '20210817205410-2kvfpfn',
+        notebookName: 'Inbox',
+        parentPath: '/',
+        parentHPath: '/',
+      },
+      searchQuery: '',
+      locationCandidates: [
+        { notebookId: '20210817205410-2kvfpfn', notebookName: 'Inbox', path: '/', hPath: '/' },
+        {
+          notebookId: '20210817205410-2kvfpfn',
+          notebookName: 'Inbox',
+          path: '/20220101000000-abcdefg.sy',
+          hPath: '/Clips/Reading',
+        },
+      ],
+      searchingLocations: false,
+      searchError: '',
+      statusText: 'Idle',
+      siyuanLogoUrl: '/icons/siyuan.svg',
+      onChangeApiBaseUrl: () => {},
+      onChangeApiTokenDraft: () => {},
+      onChangeSearchQuery: () => {},
+      onSearchLocations,
+      onSelectLocation,
+      onToggleSyncEnabled: () => {},
+      onToggleAutoSyncEnabled: () => {},
+      onSave: () => {},
+      onSaveApiToken: () => {},
+      onTest,
+    };
+
+    act(() => root.render(createElement(SiyuanSettingsSection, baseProps)));
+    const helpLink = document.querySelector('a[href="https://chiimagnus.github.io/SyncNos/docs/en/sync/siyuan/"]');
+    expect(helpLink?.textContent).toContain('Help docs');
+    expect(document.body.textContent || '').toContain('Selected: Inbox /');
+    expect(document.body.textContent || '').toContain('keeping its ID and block references intact');
+
+    const options = Array.from(document.querySelectorAll<HTMLButtonElement>('button[role="option"]'));
+    expect(options).toHaveLength(2);
+    expect(options[0]?.getAttribute('aria-selected')).toBe('true');
+    act(() => options[1]!.click());
+    expect(onSelectLocation).toHaveBeenCalledWith({
+      notebookId: '20210817205410-2kvfpfn',
+      notebookName: 'Inbox',
+      path: '/20220101000000-abcdefg.sy',
+      hPath: '/Clips/Reading',
+    });
 
     act(() => root.unmount());
     cleanupDom();

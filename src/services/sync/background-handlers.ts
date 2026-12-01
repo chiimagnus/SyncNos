@@ -3,10 +3,12 @@ import {
   GITHUB_MESSAGE_TYPES,
   NOTION_MESSAGE_TYPES,
   OBSIDIAN_MESSAGE_TYPES,
+  SIYUAN_MESSAGE_TYPES,
 } from '@platform/messaging/message-contracts';
 import { getNotionConnectionToken } from '@services/sync/notion/auth/token-store';
 import { requireNotionParentPageId } from '@services/sync/notion/settings-store';
 import { getFeishuOAuthToken } from '@services/sync/feishu/auth/token-store';
+import { getSiyuanSaveLocation } from '@services/sync/siyuan/settings-store';
 import { ensureSyncProviderEnabled } from '@services/sync/sync-provider-gate';
 import { normalizeSyncConversationIds } from '@services/sync/sync-conversation-ids';
 import { createSyncJobId } from '@services/sync/sync-job-lifecycle';
@@ -54,6 +56,13 @@ type Deps = {
     clearSyncStatus: () => Promise<unknown>;
     isRunActive: () => boolean;
   };
+  siyuanSyncOrchestrator?: {
+    testConnection: (input: { instanceId: string }) => Promise<any>;
+    syncConversations: (input: { conversationIds?: unknown[]; instanceId: string; jobId?: string }) => Promise<unknown>;
+    getSyncStatus: () => Promise<unknown>;
+    clearSyncStatus: () => Promise<unknown>;
+    isRunActive: () => boolean;
+  };
 };
 
 function toSyncErrorResponse(router: AnyRouter, error: unknown) {
@@ -83,6 +92,24 @@ function buildObsidianPreflightFailure(preflight: any) {
     extra: {
       code: code || 'preflight_failed',
       provider: 'obsidian',
+      stage: 'preflight',
+      detail: { code: code || null, message: detail },
+    },
+  };
+}
+
+function buildSiyuanPreflightFailure(preflight: any) {
+  const error = preflight && typeof preflight === 'object' ? (preflight as any).error : null;
+  const code = safeString(error?.code).toLowerCase();
+  const detail = safeString(error?.message) || 'connection test failed';
+  const message =
+    `SiYuan connection test failed. Open SiYuan and check Settings -> SiYuan (Base URL / API Token). Details: ${detail}`.trim();
+
+  return {
+    message,
+    extra: {
+      code: code || 'preflight_failed',
+      provider: 'siyuan',
       stage: 'preflight',
       detail: { code: code || null, message: detail },
     },
@@ -256,4 +283,62 @@ export function registerSyncHandlers(router: AnyRouter, deps: Deps) {
       return toSyncErrorResponse(router, error);
     }
   });
+
+  if (deps.siyuanSyncOrchestrator) {
+    const siyuan = deps.siyuanSyncOrchestrator;
+
+    router.register(SIYUAN_MESSAGE_TYPES.GET_SYNC_STATUS, async () => {
+      try {
+        const data: any = await siyuan.getSyncStatus();
+        return router.ok({ ...data, active: siyuan.isRunActive() });
+      } catch (error) {
+        return toSyncErrorResponse(router, error);
+      }
+    });
+
+    router.register(SIYUAN_MESSAGE_TYPES.CLEAR_SYNC_STATUS, async () => {
+      try {
+        const data: any = await siyuan.clearSyncStatus();
+        return router.ok({ ...data, active: false });
+      } catch (error) {
+        return toSyncErrorResponse(router, error);
+      }
+    });
+
+    router.register(SIYUAN_MESSAGE_TYPES.SYNC_CONVERSATIONS, async (msg) => {
+      try {
+        const gateError = await ensureSyncProviderEnabled('siyuan');
+        if (gateError) return router.err('sync provider disabled', gateError);
+
+        const conversationIds = normalizeSyncConversationIds(msg?.conversationIds);
+        if (!conversationIds.length) return router.err('no conversationIds');
+
+        const location = await getSiyuanSaveLocation();
+        if (!location) {
+          return router.err('SiYuan save location is not configured.', {
+            code: 'missing_save_location',
+            provider: 'siyuan',
+            stage: 'preflight',
+          });
+        }
+
+        const instanceId = deps.getInstanceId();
+        const preflight = await siyuan.testConnection({ instanceId }).catch((e: any) => ({
+          ok: false,
+          error: { code: 'network_error', message: e?.message ? String(e.message) : 'connection test failed' },
+        }));
+        if (!preflight || (preflight as any).ok !== true) {
+          const failure = buildSiyuanPreflightFailure(preflight);
+          return router.err(failure.message, failure.extra);
+        }
+
+        const jobId = createSyncJobId();
+        const run = siyuan.syncConversations({ conversationIds, instanceId, jobId });
+        void run.catch(() => {});
+        return router.ok({ started: true, provider: 'siyuan', jobId });
+      } catch (error) {
+        return toSyncErrorResponse(router, error);
+      }
+    });
+  }
 }

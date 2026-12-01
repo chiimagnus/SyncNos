@@ -6,6 +6,7 @@ import {
   GITHUB_AUTO_SYNC_QUEUE_STORAGE_KEY,
   NOTION_AUTO_SYNC_QUEUE_STORAGE_KEY,
   OBSIDIAN_AUTO_SYNC_QUEUE_STORAGE_KEY,
+  SIYUAN_AUTO_SYNC_QUEUE_STORAGE_KEY,
 } from '@services/sync/auto-sync/auto-sync-keys';
 import { AI_CHAT_IMAGE_BACKFILL_QUEUE_STORAGE_KEY } from '@services/conversations/background/image-backfill-scheduler';
 import { readBackgroundRecoveryProbe } from '@services/bootstrap/background-recovery-probe';
@@ -88,6 +89,7 @@ describe('background recovery probe', () => {
     expect(probe.providers.obsidian).toEqual({ runningJob: null, hasQueuedWork: false });
     expect(probe.providers.feishu).toEqual({ runningJob: null, hasQueuedWork: true });
     expect(probe.providers.github).toEqual({ runningJob: null, hasQueuedWork: false });
+    expect(probe.providers.siyuan).toEqual({ runningJob: null, hasQueuedWork: false });
     expect(probe.imageBackfillHasQueuedWork).toBe(true);
     expect(probe.githubCleanupEnabled).toBe(true);
 
@@ -101,6 +103,7 @@ describe('background recovery probe', () => {
         OBSIDIAN_AUTO_SYNC_QUEUE_STORAGE_KEY,
         FEISHU_AUTO_SYNC_QUEUE_STORAGE_KEY,
         GITHUB_AUTO_SYNC_QUEUE_STORAGE_KEY,
+        SIYUAN_AUTO_SYNC_QUEUE_STORAGE_KEY,
         AI_CHAT_IMAGE_BACKFILL_QUEUE_STORAGE_KEY,
         GITHUB_AUTO_SYNC_ENABLED_STORAGE_KEY,
         githubProviderKey,

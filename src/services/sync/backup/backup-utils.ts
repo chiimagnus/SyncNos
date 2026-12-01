@@ -5,6 +5,7 @@ import { NOTION_TOKEN_KEY, parseNotionConnectionToken } from '@services/sync/not
 import { FEISHU_OAUTH_TOKEN_KEY, parseFeishuOAuthToken } from '@services/sync/feishu/auth/token-store';
 import { GITHUB_AUTH_STATE_KEY, parseGithubAuthState } from '@services/sync/github/auth/auth-store';
 import { OBSIDIAN_STORAGE_KEYS } from '@services/sync/obsidian/settings-store';
+import { SIYUAN_STORAGE_KEYS } from '@services/sync/siyuan/settings-store';
 import {
   normalizeCanonicalVideoChapters,
   normalizeCanonicalVideoTranscriptCues,
@@ -25,6 +26,7 @@ const STORAGE_BACKUP_SENSITIVE_KEYS_EXACT = new Set<string>([
   FEISHU_OAUTH_TOKEN_KEY,
   'feishu_oauth_client_secret',
   OBSIDIAN_STORAGE_KEYS.apiKey,
+  SIYUAN_STORAGE_KEYS.apiToken,
   GITHUB_AUTH_STATE_KEY,
 ]);
 
@@ -291,6 +293,12 @@ export function validateSensitiveBackupStorage(storageLocal: unknown): { ok: boo
     typeof input[OBSIDIAN_STORAGE_KEYS.apiKey] !== 'string'
   ) {
     return { ok: false, error: 'Invalid Obsidian API key in Full Backup' };
+  }
+  if (
+    Object.prototype.hasOwnProperty.call(input, SIYUAN_STORAGE_KEYS.apiToken) &&
+    typeof input[SIYUAN_STORAGE_KEYS.apiToken] !== 'string'
+  ) {
+    return { ok: false, error: 'Invalid SiYuan API token in Full Backup' };
   }
   if (Object.prototype.hasOwnProperty.call(input, GITHUB_AUTH_STATE_KEY)) {
     const githubAuth = parseGithubAuthState(input[GITHUB_AUTH_STATE_KEY]);

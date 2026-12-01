@@ -25,6 +25,12 @@ export const GITHUB_AUTO_SYNC_QUEUE_STORAGE_KEY = 'github_auto_sync_queue_v1' as
 export const GITHUB_AUTO_SYNC_DEBOUNCE_MS = 60_000;
 export const GITHUB_AUTO_SYNC_QUEUE_MAX_ITEMS = 200;
 
+export const SIYUAN_AUTO_SYNC_ENABLED_STORAGE_KEY = 'siyuan_auto_sync_enabled_v1' as const;
+export const SIYUAN_AUTO_SYNC_DEBOUNCE_ALARM_NAME = 'auto_sync_siyuan_debounce_v1' as const;
+export const SIYUAN_AUTO_SYNC_QUEUE_STORAGE_KEY = 'siyuan_auto_sync_queue_v1' as const;
+export const SIYUAN_AUTO_SYNC_DEBOUNCE_MS = 60_000;
+export const SIYUAN_AUTO_SYNC_QUEUE_MAX_ITEMS = 200;
+
 export const AUTO_SYNC_CONVERSATION_CHANGED_REASONS = {
   createConversation: 'createConversation',
   upsertConversation: 'upsertConversation',

@@ -216,6 +216,14 @@ beforeEach(() => {
         app: { verificationUrl: '', appUrl: '', installUrl: '' },
       });
     }
+    if (type === 'siyuanGetSettings') {
+      return ok({
+        apiBaseUrl: '',
+        apiTokenPresent: false,
+        apiTokenMasked: '',
+        location: null,
+      });
+    }
     return { ok: false, data: null, error: { message: `unexpected message: ${type}`, extra: null } };
   });
 

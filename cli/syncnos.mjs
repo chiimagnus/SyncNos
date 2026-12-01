@@ -508,7 +508,7 @@ async function requestSelected(selected, method, params = {}) {
   return response.data;
 }
 
-const SYNC_PROVIDERS = new Set(['notion', 'obsidian', 'feishu', 'github']);
+const SYNC_PROVIDERS = new Set(['notion', 'obsidian', 'feishu', 'github', 'siyuan']);
 const OPEN_TARGETS = new Set(['source', 'notion', 'obsidian', 'feishu', 'github']);
 
 function parseOpenTarget(value) {
@@ -526,7 +526,7 @@ function parseSyncProvider(value, label = 'provider') {
     .trim()
     .toLowerCase();
   if (!SYNC_PROVIDERS.has(provider)) {
-    throw codedError('usage_error', `${label} must be notion, obsidian, feishu, or github`, EXIT.usage);
+    throw codedError('usage_error', `${label} must be notion, obsidian, feishu, github, or siyuan`, EXIT.usage);
   }
   return provider;
 }
@@ -570,6 +570,14 @@ function providerConfigPatch(provider, keyInput, value) {
       'chat-attachment-folder': 'chatAttachmentFolder',
       'article-attachment-folder': 'articleAttachmentFolder',
       'video-attachment-folder': 'videoAttachmentFolder',
+    },
+    siyuan: {
+      'api-base-url': 'apiBaseUrl',
+      'api-token': 'apiToken',
+      'notebook-id': 'notebookId',
+      'notebook-name': 'notebookName',
+      'parent-path': 'parentPath',
+      'parent-hpath': 'parentHPath',
     },
   };
   const target = maps[provider]?.[key];
@@ -759,8 +767,12 @@ function usage(platform = process.platform) {
     '  github config get|set <key> <value>',
     '    keys: repository, branch, {chat,article,video}-folder, {chat,article,video}-attachment-folder, group-by-domain (true|false)',
     '  github test|init',
-    '  sync <conversation-id> [...] --to notion|obsidian|feishu|github [--no-wait] [--timeout <seconds>]',
-    '  sync status --provider notion|obsidian|feishu|github',
+    '  siyuan docs search [keyword...]',
+    '  siyuan config get|set <key> <value>',
+    '    keys: api-base-url, api-token, notebook-id, notebook-name, parent-path, parent-hpath',
+    '  siyuan test',
+    '  sync <conversation-id> [...] --to notion|obsidian|feishu|github|siyuan [--no-wait] [--timeout <seconds>]',
+    '  sync status --provider notion|obsidian|feishu|github|siyuan',
     '  settings schema',
     '  settings get [public-key]',
     '  settings set <public-key> <value>',
@@ -1370,7 +1382,8 @@ export async function runCli(
       options.command === 'notion' ||
       options.command === 'feishu' ||
       options.command === 'obsidian' ||
-      options.command === 'github'
+      options.command === 'github' ||
+      options.command === 'siyuan'
     ) {
       const provider = options.command;
       assertAllowedOptions(options, new Set(['instance', 'human']));
@@ -1408,6 +1421,13 @@ export async function runCli(
         return EXIT.success;
       }
 
+      if (provider === 'siyuan' && section === 'docs' && action === 'search') {
+        const keyword = options.positionals.slice(2).join(' ').trim();
+        const result = await requestProvider('siyuan.docs.search', { keyword });
+        writeResult(stdout, envelopeOk(result), options.human);
+        return EXIT.success;
+      }
+
       if (section === 'config') {
         if (action === 'get' && options.positionals.length === 2) {
           const result = await requestProvider(`${provider}.config.get`);
@@ -1433,8 +1453,12 @@ export async function runCli(
         throw codedError('usage_error', `invalid ${provider} config action`, EXIT.usage);
       }
 
-      if (provider === 'obsidian' && section === 'test' && options.positionals.length === 1) {
-        const result = await requestProvider('obsidian.test');
+      if (
+        (provider === 'obsidian' || provider === 'siyuan') &&
+        section === 'test' &&
+        options.positionals.length === 1
+      ) {
+        const result = await requestProvider(`${provider}.test`);
         writeResult(stdout, envelopeOk(result), options.human);
         return EXIT.success;
       }

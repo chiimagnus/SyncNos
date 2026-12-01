@@ -20,6 +20,7 @@ import { CliIntegrationSection } from '@ui/settings/sections/CliIntegrationSecti
 import { NotionOAuthSection } from '@ui/settings/sections/NotionOAuthSection';
 import { FeishuOAuthSection } from '@ui/settings/sections/FeishuOAuthSection';
 import { ObsidianSettingsSection } from '@ui/settings/sections/ObsidianSettingsSection';
+import { SiyuanSettingsSection } from '@ui/settings/sections/SiyuanSettingsSection';
 import { GitHubSettingsSection } from '@ui/settings/sections/GitHubSettingsSection';
 
 export type SettingsSceneProps = {
@@ -148,6 +149,28 @@ export function SettingsScene(props: SettingsSceneProps) {
     obsidianStatus,
     onSaveObsidianSettings,
     onTestObsidianConnection,
+
+    siyuanSyncEnabled,
+    onToggleSiyuanSyncEnabled,
+    siyuanAutoSyncEnabled,
+    onToggleSiyuanAutoSyncEnabled,
+    siyuanApiBaseUrl,
+    setSiyuanApiBaseUrl,
+    siyuanApiTokenDraft,
+    setSiyuanApiTokenDraft,
+    siyuanApiTokenPresent,
+    siyuanApiTokenMasked,
+    siyuanLocation,
+    siyuanSearchQuery,
+    setSiyuanSearchQuery,
+    siyuanLocationCandidates,
+    siyuanSearchingLocations,
+    siyuanSearchError,
+    siyuanStatus,
+    onSaveSiyuanSettings,
+    onSearchSiyuanLocations,
+    onSelectSiyuanLocation,
+    onTestSiyuanConnection,
 
     githubAuth,
     githubAccount,
@@ -386,6 +409,49 @@ export function SettingsScene(props: SettingsSceneProps) {
           }}
           onTest={() => {
             void onTestObsidianConnection();
+          }}
+        />
+      ) : null}
+
+      {activeSection === 'siyuan' ? (
+        <SiyuanSettingsSection
+          busy={busy}
+          syncEnabled={siyuanSyncEnabled}
+          autoSyncEnabled={siyuanAutoSyncEnabled}
+          apiBaseUrl={siyuanApiBaseUrl}
+          apiTokenDraft={siyuanApiTokenDraft}
+          apiTokenPresent={siyuanApiTokenPresent}
+          apiTokenMasked={siyuanApiTokenMasked}
+          location={siyuanLocation}
+          searchQuery={siyuanSearchQuery}
+          locationCandidates={siyuanLocationCandidates}
+          searchingLocations={siyuanSearchingLocations}
+          searchError={siyuanSearchError}
+          statusText={siyuanStatus}
+          siyuanLogoUrl={getURL('icons/siyuan.svg' as any)}
+          onChangeApiBaseUrl={setSiyuanApiBaseUrl}
+          onChangeApiTokenDraft={setSiyuanApiTokenDraft}
+          onChangeSearchQuery={setSiyuanSearchQuery}
+          onSearchLocations={(keyword) => {
+            void onSearchSiyuanLocations(keyword);
+          }}
+          onSelectLocation={(candidate) => {
+            void onSelectSiyuanLocation(candidate);
+          }}
+          onToggleSyncEnabled={(enabled) => {
+            void onToggleSiyuanSyncEnabled(enabled);
+          }}
+          onToggleAutoSyncEnabled={(enabled) => {
+            void onToggleSiyuanAutoSyncEnabled(enabled);
+          }}
+          onSave={() => {
+            void onSaveSiyuanSettings();
+          }}
+          onSaveApiToken={() => {
+            void onSaveSiyuanSettings({ includeApiToken: true });
+          }}
+          onTest={() => {
+            void onTestSiyuanConnection();
           }}
         />
       ) : null}

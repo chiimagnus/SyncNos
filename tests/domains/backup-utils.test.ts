@@ -41,6 +41,14 @@ describe('backup backup-utils', () => {
       feishu_video_folder: 'Videos',
       obsidian_api_base_url: 'http://127.0.0.1:27123',
       obsidian_api_key: 'obsidian-key',
+      siyuan_api_base_url: 'http://127.0.0.1:6806',
+      siyuan_api_token: 'SIYUAN_SECRET_SENTINEL',
+      siyuan_save_location_v1: {
+        notebookId: 'nb-1',
+        notebookName: 'Inbox',
+        parentPath: '/',
+        parentHPath: '/',
+      },
       github_repository: 'chiimagnus/SyncNos-Webclipper',
       github_branch: 'main',
       github_auth_state_v1: {
@@ -67,13 +75,20 @@ describe('backup backup-utils', () => {
       feishu_article_folder: 'WebArticles',
       feishu_video_folder: 'Videos',
       obsidian_api_base_url: 'http://127.0.0.1:27123',
+      siyuan_api_base_url: 'http://127.0.0.1:6806',
+      siyuan_save_location_v1: {
+        notebookId: 'nb-1',
+        notebookName: 'Inbox',
+        parentPath: '/',
+        parentHPath: '/',
+      },
       github_repository: 'chiimagnus/SyncNos-Webclipper',
       github_branch: 'main',
       chatgpt_api_capture_enabled: true,
     });
     expect(filtered.webclipper_popup_sync_selection_handoff_v1).toBeUndefined();
     expect(JSON.stringify(filtered)).not.toMatch(
-      /ACCESS_SENTINEL_SECRET|REFRESH_SENTINEL_SECRET|DEVICE_SENTINEL_SECRET|FEISHU_SECRET_SENTINEL|FEISHU_ACCESS_SENTINEL|FEISHU_REFRESH_SENTINEL|FEISHU_PENDING_SENTINEL|FEISHU_ERROR_SENTINEL/,
+      /ACCESS_SENTINEL_SECRET|REFRESH_SENTINEL_SECRET|DEVICE_SENTINEL_SECRET|FEISHU_SECRET_SENTINEL|FEISHU_ACCESS_SENTINEL|FEISHU_REFRESH_SENTINEL|FEISHU_PENDING_SENTINEL|FEISHU_ERROR_SENTINEL|SIYUAN_SECRET_SENTINEL/,
     );
   });
 
@@ -94,6 +109,7 @@ describe('backup backup-utils', () => {
         },
         feishu_oauth_client_secret: 'FEISHU_CLIENT_SECRET',
         obsidian_api_key: 'OBSIDIAN_SECRET',
+        siyuan_api_token: 'SIYUAN_SECRET',
         github_auth_state_v1: {
           version: 1,
           state: 'connected',
@@ -119,6 +135,7 @@ describe('backup backup-utils', () => {
       },
       feishu_oauth_client_secret: 'FEISHU_CLIENT_SECRET',
       obsidian_api_key: 'OBSIDIAN_SECRET',
+      siyuan_api_token: 'SIYUAN_SECRET',
       github_auth_state_v1: {
         version: 1,
         state: 'connected',
@@ -155,6 +172,10 @@ describe('backup backup-utils', () => {
     expect(validateSensitiveBackupStorage({ obsidian_api_key: 42 })).toEqual({
       ok: false,
       error: 'Invalid Obsidian API key in Full Backup',
+    });
+    expect(validateSensitiveBackupStorage({ siyuan_api_token: 42 })).toEqual({
+      ok: false,
+      error: 'Invalid SiYuan API token in Full Backup',
     });
   });
 

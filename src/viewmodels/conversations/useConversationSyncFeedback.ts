@@ -5,14 +5,17 @@ import {
   clearGithubSyncStatus as defaultClearGithubSyncStatus,
   clearNotionSyncJobStatus as defaultClearNotionSyncJobStatus,
   clearObsidianSyncStatus as defaultClearObsidianSyncStatus,
+  clearSiyuanSyncStatus as defaultClearSiyuanSyncStatus,
   getFeishuSyncStatus as defaultGetFeishuSyncStatus,
   getGithubSyncStatus as defaultGetGithubSyncStatus,
   getNotionSyncJobStatus as defaultGetNotionSyncJobStatus,
   getObsidianSyncStatus as defaultGetObsidianSyncStatus,
+  getSiyuanSyncStatus as defaultGetSiyuanSyncStatus,
   syncFeishuConversations as defaultSyncFeishuConversations,
   syncGithubConversations as defaultSyncGithubConversations,
   syncNotionConversations as defaultSyncNotionConversations,
   syncObsidianConversations as defaultSyncObsidianConversations,
+  syncSiyuanConversations as defaultSyncSiyuanConversations,
 } from '@services/sync/repo';
 import {
   normalizeSyncJobSnapshot,
@@ -56,14 +59,17 @@ type UseConversationSyncFeedbackDeps = {
   clearGithubSyncStatus?: () => Promise<SyncJobStatusResponse>;
   clearNotionSyncJobStatus?: () => Promise<SyncJobStatusResponse>;
   clearObsidianSyncStatus?: () => Promise<SyncJobStatusResponse>;
+  clearSiyuanSyncStatus?: () => Promise<SyncJobStatusResponse>;
   getFeishuSyncStatus?: () => Promise<SyncJobStatusResponse>;
   getGithubSyncStatus?: () => Promise<SyncJobStatusResponse>;
   getNotionSyncJobStatus?: () => Promise<SyncJobStatusResponse>;
   getObsidianSyncStatus?: () => Promise<SyncJobStatusResponse>;
+  getSiyuanSyncStatus?: () => Promise<SyncJobStatusResponse>;
   syncFeishuConversations?: (conversationIds: number[]) => Promise<SyncStartAck>;
   syncGithubConversations?: (conversationIds: number[]) => Promise<SyncStartAck>;
   syncNotionConversations?: (conversationIds: number[]) => Promise<SyncStartAck>;
   syncObsidianConversations?: (conversationIds: number[]) => Promise<SyncStartAck>;
+  syncSiyuanConversations?: (conversationIds: number[]) => Promise<SyncStartAck>;
   readSyncJobSnapshots?: () => Promise<SyncJobSnapshots>;
 };
 
@@ -72,7 +78,7 @@ type ActiveRun = {
   token: number;
 };
 
-const SYNC_PROVIDER_SCAN_ORDER: readonly SyncProvider[] = ['notion', 'obsidian', 'feishu', 'github'];
+const SYNC_PROVIDER_SCAN_ORDER: readonly SyncProvider[] = ['notion', 'obsidian', 'feishu', 'github', 'siyuan'];
 const SYNC_PROVIDER_BY_STORAGE_KEY = new Map<string, SyncProvider>(
   SYNC_PROVIDER_SCAN_ORDER.map((provider) => [SYNC_JOB_STORAGE_KEYS[provider], provider]),
 );
@@ -304,14 +310,17 @@ export function useConversationSyncFeedback(deps: UseConversationSyncFeedbackDep
   const clearGithubSyncStatus = deps.clearGithubSyncStatus ?? defaultClearGithubSyncStatus;
   const clearNotionSyncJobStatus = deps.clearNotionSyncJobStatus ?? defaultClearNotionSyncJobStatus;
   const clearObsidianSyncStatus = deps.clearObsidianSyncStatus ?? defaultClearObsidianSyncStatus;
+  const clearSiyuanSyncStatus = deps.clearSiyuanSyncStatus ?? defaultClearSiyuanSyncStatus;
   const getFeishuSyncStatus = deps.getFeishuSyncStatus ?? defaultGetFeishuSyncStatus;
   const getGithubSyncStatus = deps.getGithubSyncStatus ?? defaultGetGithubSyncStatus;
   const getNotionSyncJobStatus = deps.getNotionSyncJobStatus ?? defaultGetNotionSyncJobStatus;
   const getObsidianSyncStatus = deps.getObsidianSyncStatus ?? defaultGetObsidianSyncStatus;
+  const getSiyuanSyncStatus = deps.getSiyuanSyncStatus ?? defaultGetSiyuanSyncStatus;
   const syncFeishuConversations = deps.syncFeishuConversations ?? defaultSyncFeishuConversations;
   const syncGithubConversations = deps.syncGithubConversations ?? defaultSyncGithubConversations;
   const syncNotionConversations = deps.syncNotionConversations ?? defaultSyncNotionConversations;
   const syncObsidianConversations = deps.syncObsidianConversations ?? defaultSyncObsidianConversations;
+  const syncSiyuanConversations = deps.syncSiyuanConversations ?? defaultSyncSiyuanConversations;
   const readSyncJobSnapshots = deps.readSyncJobSnapshots ?? defaultReadSyncJobSnapshots;
 
   const [feedback, setFeedback] = useState<ConversationSyncFeedbackState>(IDLE_FEEDBACK);
@@ -368,11 +377,13 @@ export function useConversationSyncFeedback(deps: UseConversationSyncFeedbackDep
           return getFeishuSyncStatus;
         case 'github':
           return getGithubSyncStatus;
+        case 'siyuan':
+          return getSiyuanSyncStatus;
         default:
           return assertNever(provider);
       }
     },
-    [getNotionSyncJobStatus, getObsidianSyncStatus, getFeishuSyncStatus, getGithubSyncStatus],
+    [getNotionSyncJobStatus, getObsidianSyncStatus, getFeishuSyncStatus, getGithubSyncStatus, getSiyuanSyncStatus],
   );
 
   const readProviderStatus = useCallback(
@@ -739,6 +750,8 @@ export function useConversationSyncFeedback(deps: UseConversationSyncFeedbackDep
           return clearFeishuSyncStatus;
         case 'github':
           return clearGithubSyncStatus;
+        case 'siyuan':
+          return clearSiyuanSyncStatus;
         default:
           return assertNever(current.provider);
       }
@@ -752,6 +765,7 @@ export function useConversationSyncFeedback(deps: UseConversationSyncFeedbackDep
     clearObsidianSyncStatus,
     clearFeishuSyncStatus,
     clearGithubSyncStatus,
+    clearSiyuanSyncStatus,
     commitFeedback,
     startHandoff,
   ]);
@@ -771,6 +785,8 @@ export function useConversationSyncFeedback(deps: UseConversationSyncFeedbackDep
             return syncFeishuConversations;
           case 'github':
             return syncGithubConversations;
+          case 'siyuan':
+            return syncSiyuanConversations;
           default:
             return assertNever(provider);
         }
@@ -856,6 +872,7 @@ export function useConversationSyncFeedback(deps: UseConversationSyncFeedbackDep
       syncObsidianConversations,
       syncFeishuConversations,
       syncGithubConversations,
+      syncSiyuanConversations,
     ],
   );
 

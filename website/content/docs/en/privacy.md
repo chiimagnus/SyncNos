@@ -13,7 +13,8 @@ back up without connecting an external service.
 ## When SyncNos uses the network
 
 SyncNos contacts external services only for features you use, such as sync, ChatGPT Advanced
-capture, and image retrieval. Obsidian sync uses a Local REST API on the same computer.
+capture, and image retrieval. Obsidian sync uses a Local REST API on the same computer, and
+SiYuan sync connects directly to the SiYuan kernel HTTP API you configure.
 
 ## Credentials and Backup
 

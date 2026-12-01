@@ -101,7 +101,7 @@ describe('settings navigation', () => {
     render();
     click('[data-open]');
     expect(route()).toBe('/settings');
-    expect(list()?.querySelectorAll('[data-settings-section]')).toHaveLength(10);
+    expect(list()?.querySelectorAll('[data-settings-section]')).toHaveLength(11);
     expect(detail()).toBeNull();
     click('[data-settings-section="aboutme"]');
     expect(route()).toBe('/settings?section=aboutme');

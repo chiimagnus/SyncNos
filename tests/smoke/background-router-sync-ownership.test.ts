@@ -5,6 +5,7 @@ import {
   GITHUB_MESSAGE_TYPES,
   NOTION_MESSAGE_TYPES,
   OBSIDIAN_MESSAGE_TYPES,
+  SIYUAN_MESSAGE_TYPES,
 } from '@platform/messaging/message-contracts';
 import { createBackgroundRouter } from '@platform/messaging/background-router';
 import { registerSyncHandlers } from '@services/sync/background-handlers';
@@ -15,6 +16,7 @@ const mocks = vi.hoisted(() => ({
   ensureSyncProviderEnabled: vi.fn(),
   getNotionConnectionToken: vi.fn(),
   getFeishuOAuthToken: vi.fn(),
+  getSiyuanSaveLocation: vi.fn(),
   startFeishuOAuthAttempt: vi.fn(),
   getFeishuOAuthAttemptSummary: vi.fn(),
   getFeishuOAuthConfigSummary: vi.fn(),
@@ -34,6 +36,9 @@ vi.mock('@services/sync/notion/auth/token-store', () => ({
 vi.mock('@services/sync/feishu/auth/token-store', () => ({
   getFeishuOAuthToken: mocks.getFeishuOAuthToken,
 }));
+vi.mock('@services/sync/siyuan/settings-store', () => ({
+  getSiyuanSaveLocation: mocks.getSiyuanSaveLocation,
+}));
 vi.mock('@services/sync/feishu/auth/oauth', () => ({
   startFeishuOAuthAttempt: mocks.startFeishuOAuthAttempt,
   getFeishuOAuthAttemptSummary: mocks.getFeishuOAuthAttemptSummary,
@@ -47,7 +52,7 @@ vi.mock('@platform/storage/local', () => ({
   storageRemove: mocks.storageRemove,
 }));
 
-type Provider = 'notion' | 'obsidian' | 'feishu' | 'github';
+type Provider = 'notion' | 'obsidian' | 'feishu' | 'github' | 'siyuan';
 
 function createHarness(
   activeProvider: Provider | null,
@@ -70,12 +75,18 @@ function createHarness(
     if (throwOnSyncProvider === 'github' || activeProvider === 'github') throw createSyncAlreadyRunningError();
     return Promise.resolve({});
   });
+  const siyuanSync = vi.fn(() => {
+    if (throwOnSyncProvider === 'siyuan' || activeProvider === 'siyuan') throw createSyncAlreadyRunningError();
+    return Promise.resolve({});
+  });
 
   const notionClear = vi.fn(async () => ({ provider: 'notion', job: null }));
   const obsidianClear = vi.fn(async () => ({ provider: 'obsidian', job: null }));
   const feishuClear = vi.fn(async () => ({ provider: 'feishu', job: null }));
   const githubClear = vi.fn(async () => ({ provider: 'github', job: null }));
+  const siyuanClear = vi.fn(async () => ({ provider: 'siyuan', job: null }));
   const obsidianPreflight = vi.fn(async () => ({ ok: true }));
+  const siyuanPreflight = vi.fn(async () => ({ ok: true }));
 
   const router = createBackgroundRouter({
     fallback: (message) => ({
@@ -111,13 +122,33 @@ function createHarness(
       clearSyncStatus: githubClear,
       isRunActive: () => activeProvider === 'github',
     },
+    siyuanSyncOrchestrator: {
+      testConnection: siyuanPreflight,
+      syncConversations: siyuanSync,
+      getSyncStatus: async () => ({ provider: 'siyuan', job: jobs.siyuan ?? null }),
+      clearSyncStatus: siyuanClear,
+      isRunActive: () => activeProvider === 'siyuan',
+    },
   });
 
   return {
     router,
-    sync: { notion: notionSync, obsidian: obsidianSync, feishu: feishuSync, github: githubSync },
-    clear: { notion: notionClear, obsidian: obsidianClear, feishu: feishuClear, github: githubClear },
+    sync: {
+      notion: notionSync,
+      obsidian: obsidianSync,
+      feishu: feishuSync,
+      github: githubSync,
+      siyuan: siyuanSync,
+    },
+    clear: {
+      notion: notionClear,
+      obsidian: obsidianClear,
+      feishu: feishuClear,
+      github: githubClear,
+      siyuan: siyuanClear,
+    },
     obsidianPreflight,
+    siyuanPreflight,
   };
 }
 
@@ -126,6 +157,7 @@ const syncCases = [
   { provider: 'obsidian' as const, type: OBSIDIAN_MESSAGE_TYPES.SYNC_CONVERSATIONS },
   { provider: 'feishu' as const, type: FEISHU_MESSAGE_TYPES.SYNC_CONVERSATIONS },
   { provider: 'github' as const, type: GITHUB_MESSAGE_TYPES.SYNC_CONVERSATIONS },
+  { provider: 'siyuan' as const, type: SIYUAN_MESSAGE_TYPES.SYNC_CONVERSATIONS },
 ];
 
 const clearCases = [
@@ -133,6 +165,7 @@ const clearCases = [
   { provider: 'obsidian' as const, type: OBSIDIAN_MESSAGE_TYPES.CLEAR_SYNC_STATUS },
   { provider: 'feishu' as const, type: FEISHU_MESSAGE_TYPES.CLEAR_SYNC_STATUS },
   { provider: 'github' as const, type: GITHUB_MESSAGE_TYPES.CLEAR_SYNC_STATUS },
+  { provider: 'siyuan' as const, type: SIYUAN_MESSAGE_TYPES.CLEAR_SYNC_STATUS },
 ];
 
 function deferred<T>() {
@@ -148,6 +181,12 @@ beforeEach(() => {
   mocks.ensureSyncProviderEnabled.mockResolvedValue(null);
   mocks.getNotionConnectionToken.mockResolvedValue({ accessToken: 'notion-token' });
   mocks.getFeishuOAuthToken.mockResolvedValue({ accessToken: 'feishu-token' });
+  mocks.getSiyuanSaveLocation.mockResolvedValue({
+    notebookId: 'nb-1',
+    notebookName: 'Inbox',
+    parentPath: '/',
+    parentHPath: '/',
+  });
   mocks.startFeishuOAuthAttempt.mockResolvedValue({ state: 'feishu-state' });
   mocks.getFeishuOAuthAttemptSummary.mockResolvedValue({ pending: false, errorPresent: false });
   mocks.getFeishuOAuthConfigSummary.mockResolvedValue({
@@ -182,6 +221,10 @@ describe('background sync ownership admission', () => {
       }
       if (provider === 'obsidian') expect(harness.obsidianPreflight).toHaveBeenCalledTimes(1);
       if (provider === 'feishu') expect(mocks.getFeishuOAuthToken).toHaveBeenCalledTimes(1);
+      if (provider === 'siyuan') {
+        expect(mocks.getSiyuanSaveLocation).toHaveBeenCalledTimes(1);
+        expect(harness.siyuanPreflight).toHaveBeenCalledTimes(1);
+      }
     },
   );
 
@@ -283,6 +326,10 @@ describe('background sync ownership admission', () => {
       }
       if (provider === 'obsidian') expect(harness.obsidianPreflight).toHaveBeenCalledTimes(1);
       if (provider === 'feishu') expect(mocks.getFeishuOAuthToken).toHaveBeenCalledTimes(1);
+      if (provider === 'siyuan') {
+        expect(mocks.getSiyuanSaveLocation).toHaveBeenCalledTimes(1);
+        expect(harness.siyuanPreflight).toHaveBeenCalledTimes(1);
+      }
     },
   );
 

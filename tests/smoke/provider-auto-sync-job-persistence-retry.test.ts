@@ -8,8 +8,12 @@ import {
   OBSIDIAN_AUTO_SYNC_DEBOUNCE_MS,
   OBSIDIAN_AUTO_SYNC_ENABLED_STORAGE_KEY,
   OBSIDIAN_AUTO_SYNC_QUEUE_STORAGE_KEY,
+  SIYUAN_AUTO_SYNC_DEBOUNCE_MS,
+  SIYUAN_AUTO_SYNC_ENABLED_STORAGE_KEY,
+  SIYUAN_AUTO_SYNC_QUEUE_STORAGE_KEY,
 } from '@services/sync/auto-sync/auto-sync-keys';
 import { createObsidianAutoSyncScheduler } from '@services/sync/auto-sync/obsidian-auto-sync-scheduler';
+import { createSiyuanAutoSyncScheduler } from '@services/sync/auto-sync/siyuan-auto-sync-scheduler';
 
 const storageState: Record<string, any> = {};
 
@@ -87,6 +91,21 @@ describe('provider auto-sync job persistence retry', () => {
           {
             getInstanceId: () => 'instance-feishu',
             feishuSyncOrchestrator: { syncConversations } as any,
+          },
+          { now: () => now },
+        ),
+    },
+    {
+      provider: 'siyuan',
+      enabledKey: SIYUAN_AUTO_SYNC_ENABLED_STORAGE_KEY,
+      queueKey: SIYUAN_AUTO_SYNC_QUEUE_STORAGE_KEY,
+      debounceMs: SIYUAN_AUTO_SYNC_DEBOUNCE_MS,
+      errorCode: 'siyuan_sync_job_persist_failed',
+      createScheduler: (syncConversations: ReturnType<typeof vi.fn>, now: number) =>
+        createSiyuanAutoSyncScheduler(
+          {
+            getInstanceId: () => 'instance-siyuan',
+            siyuanSyncOrchestrator: { syncConversations } as any,
           },
           { now: () => now },
         ),

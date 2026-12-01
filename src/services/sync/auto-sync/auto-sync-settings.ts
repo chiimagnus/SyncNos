@@ -5,6 +5,7 @@ import {
   GITHUB_AUTO_SYNC_ENABLED_STORAGE_KEY,
   NOTION_AUTO_SYNC_ENABLED_STORAGE_KEY,
   OBSIDIAN_AUTO_SYNC_ENABLED_STORAGE_KEY,
+  SIYUAN_AUTO_SYNC_ENABLED_STORAGE_KEY,
 } from '@services/sync/auto-sync/auto-sync-keys';
 
 const AUTO_SYNC_STORAGE_KEY_BY_PROVIDER: Record<SyncProvider, string> = {
@@ -12,6 +13,7 @@ const AUTO_SYNC_STORAGE_KEY_BY_PROVIDER: Record<SyncProvider, string> = {
   obsidian: OBSIDIAN_AUTO_SYNC_ENABLED_STORAGE_KEY,
   feishu: FEISHU_AUTO_SYNC_ENABLED_STORAGE_KEY,
   github: GITHUB_AUTO_SYNC_ENABLED_STORAGE_KEY,
+  siyuan: SIYUAN_AUTO_SYNC_ENABLED_STORAGE_KEY,
 };
 
 export function autoSyncEnabledStorageKey(provider: SyncProvider): string {

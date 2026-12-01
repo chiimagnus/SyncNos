@@ -12,7 +12,7 @@ description: 了解内容保存位置、联网场景和 Backup 中的凭据。
 ## 什么时候会联网
 
 只有使用相应功能时才会访问外部服务，例如同步、ChatGPT 高级采集和图片获取。
-Obsidian 同步使用同一台电脑上的 Local REST API。
+Obsidian 同步使用同一台电脑上的 Local REST API，思源笔记同步直接连接用户配置的思源内核 HTTP API。
 
 ## 凭据与 Backup
 

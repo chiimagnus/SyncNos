@@ -18,6 +18,7 @@ import {
   OBSIDIAN_MESSAGE_TYPES,
   OPEN_TARGET_MESSAGE_TYPES,
   SETTINGS_MESSAGE_TYPES,
+  SIYUAN_MESSAGE_TYPES,
   UI_MESSAGE_TYPES,
 } from '@services/protocols/message-contracts';
 import { canonicalizeArticleUrl } from '@services/url-cleaning/http-url';
@@ -81,6 +82,7 @@ const SYNC_PROVIDER_MESSAGES = Object.freeze({
   obsidian: { start: OBSIDIAN_MESSAGE_TYPES.SYNC_CONVERSATIONS, status: OBSIDIAN_MESSAGE_TYPES.GET_SYNC_STATUS },
   feishu: { start: FEISHU_MESSAGE_TYPES.SYNC_CONVERSATIONS, status: FEISHU_MESSAGE_TYPES.GET_SYNC_STATUS },
   github: { start: GITHUB_MESSAGE_TYPES.SYNC_CONVERSATIONS, status: GITHUB_MESSAGE_TYPES.GET_SYNC_STATUS },
+  siyuan: { start: SIYUAN_MESSAGE_TYPES.SYNC_CONVERSATIONS, status: SIYUAN_MESSAGE_TYPES.GET_SYNC_STATUS },
 });
 
 type SyncProviderName = keyof typeof SYNC_PROVIDER_MESSAGES;
@@ -527,6 +529,46 @@ export function startCliNativeBridge(router: Router, deps: BridgeDeps = DEFAULT_
     }
     if (method === 'github.init') {
       postBackgroundResult(await router.dispatch({ type: GITHUB_MESSAGE_TYPES.INITIALIZE_REPOSITORY }, null));
+      return;
+    }
+
+    if (method === 'siyuan.config.get') {
+      postBackgroundResult(await router.dispatch({ type: SIYUAN_MESSAGE_TYPES.GET_SETTINGS }, null));
+      return;
+    }
+    if (method === 'siyuan.config.set') {
+      const message: Record<string, unknown> = { type: SIYUAN_MESSAGE_TYPES.SAVE_SETTINGS };
+      for (const key of [
+        'apiBaseUrl',
+        'apiToken',
+        'location',
+        'notebookId',
+        'notebookName',
+        'parentPath',
+        'parentHPath',
+      ] as const) {
+        if (Object.prototype.hasOwnProperty.call(params, key)) message[key] = params[key];
+      }
+      postBackgroundResult(await router.dispatch(message, null));
+      return;
+    }
+    if (method === 'siyuan.docs.search') {
+      postBackgroundResult(
+        await router.dispatch({ type: SIYUAN_MESSAGE_TYPES.SEARCH_DOCS, keyword: params.keyword }, null),
+      );
+      return;
+    }
+    if (method === 'siyuan.test') {
+      const result = await router.dispatch({ type: SIYUAN_MESSAGE_TYPES.TEST_CONNECTION }, null);
+      if (result?.ok === true && result.data?.ok === false) {
+        const code = String(result.data?.error?.code || 'connection_failed').trim() || 'connection_failed';
+        const errMessage = String(
+          result.data?.error?.message || result.data?.message || 'SiYuan connection test failed',
+        );
+        safePost(currentPort, response(requestId, false, null, code, errMessage, result.data?.error ?? null));
+        return;
+      }
+      postBackgroundResult(result);
       return;
     }
 

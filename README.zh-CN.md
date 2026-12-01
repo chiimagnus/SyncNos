@@ -4,7 +4,7 @@
 
 本地优先地保存 AI 对话、网页文章和视频内容。
 
-内容先进入浏览器本地，再按需同步到 Notion、Obsidian、飞书或 GitHub，或导出为 Markdown / JSON / Backup。
+内容先进入浏览器本地，再按需同步到 Notion、Obsidian、思源笔记、飞书或 GitHub，或导出为 Markdown / JSON / Backup。
 
 [官网](https://chiimagnus.github.io/SyncNos/) · [赞助者](https://chiimagnus.notion.site/syncnos-angels) · [English](README.md) · **中文**
 
@@ -32,7 +32,7 @@
 - 保存网页正文、内容图片，以及 YouTube / Bilibili 字幕与页面信息
 - 在本地库搜索、阅读、划线、评论、朗读和查看数据概览
 - 在支持的 AI 输入框中用 `$` 搜索并插入本地内容
-- 手动或自动同步到 Notion、Obsidian、飞书和 GitHub；Obsidian、GitHub 支持自定义目录与域名分类
+- 手动或自动同步到 Notion、Obsidian、思源笔记、飞书和 GitHub；Obsidian、GitHub 支持自定义目录与域名分类
 - 导出 Markdown / JSON，或创建可恢复的 Backup
 
 详细行为和限制见[用户文档](https://chiimagnus.github.io/SyncNos/docs/)。

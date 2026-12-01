@@ -72,6 +72,16 @@ export const GITHUB_MESSAGE_TYPES = {
   CLEAR_SYNC_STATUS: 'clearGithubSyncStatus',
 } as const;
 
+export const SIYUAN_MESSAGE_TYPES = {
+  GET_SETTINGS: 'siyuanGetSettings',
+  SAVE_SETTINGS: 'siyuanSaveSettings',
+  TEST_CONNECTION: 'siyuanTestConnection',
+  SEARCH_DOCS: 'siyuanSearchDocs',
+  SYNC_CONVERSATIONS: 'siyuanSyncConversations',
+  GET_SYNC_STATUS: 'getSiyuanSyncStatus',
+  CLEAR_SYNC_STATUS: 'clearSiyuanSyncStatus',
+} as const;
+
 export const ARTICLE_MESSAGE_TYPES = {
   FETCH_ACTIVE_TAB: 'fetchActiveTabArticle',
   RESOLVE_OR_CAPTURE_ACTIVE_TAB: 'resolveOrCaptureActiveTabArticle',
@@ -133,6 +143,7 @@ export const messageContracts = {
   OBSIDIAN_MESSAGE_TYPES,
   FEISHU_MESSAGE_TYPES,
   GITHUB_MESSAGE_TYPES,
+  SIYUAN_MESSAGE_TYPES,
   ARTICLE_MESSAGE_TYPES,
   SETTINGS_MESSAGE_TYPES,
   OPEN_TARGET_MESSAGE_TYPES,
@@ -149,6 +160,7 @@ export type NotionMessageType = (typeof NOTION_MESSAGE_TYPES)[keyof typeof NOTIO
 export type ObsidianMessageType = (typeof OBSIDIAN_MESSAGE_TYPES)[keyof typeof OBSIDIAN_MESSAGE_TYPES];
 export type FeishuMessageType = (typeof FEISHU_MESSAGE_TYPES)[keyof typeof FEISHU_MESSAGE_TYPES];
 export type GithubMessageType = (typeof GITHUB_MESSAGE_TYPES)[keyof typeof GITHUB_MESSAGE_TYPES];
+export type SiyuanMessageType = (typeof SIYUAN_MESSAGE_TYPES)[keyof typeof SIYUAN_MESSAGE_TYPES];
 export type ArticleMessageType = (typeof ARTICLE_MESSAGE_TYPES)[keyof typeof ARTICLE_MESSAGE_TYPES];
 export type SettingsMessageType = (typeof SETTINGS_MESSAGE_TYPES)[keyof typeof SETTINGS_MESSAGE_TYPES];
 export type OpenTargetMessageType = (typeof OPEN_TARGET_MESSAGE_TYPES)[keyof typeof OPEN_TARGET_MESSAGE_TYPES];
@@ -165,6 +177,7 @@ export type MessageType =
   | ObsidianMessageType
   | FeishuMessageType
   | GithubMessageType
+  | SiyuanMessageType
   | ArticleMessageType
   | SettingsMessageType
   | OpenTargetMessageType

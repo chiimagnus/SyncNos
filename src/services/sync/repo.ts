@@ -3,6 +3,7 @@ import {
   GITHUB_MESSAGE_TYPES,
   NOTION_MESSAGE_TYPES,
   OBSIDIAN_MESSAGE_TYPES,
+  SIYUAN_MESSAGE_TYPES,
 } from '@platform/messaging/message-contracts';
 import { send } from '@platform/runtime/runtime';
 import type { SyncJobStatusResponse, SyncProvider } from '@services/sync/models';
@@ -65,6 +66,16 @@ export async function clearGithubSyncStatus(): Promise<SyncJobStatusResponse> {
   return unwrap(res);
 }
 
+export async function getSiyuanSyncStatus(): Promise<SyncJobStatusResponse> {
+  const res = await send<ApiResponse<SyncJobStatusResponse>>(SIYUAN_MESSAGE_TYPES.GET_SYNC_STATUS);
+  return unwrap(res);
+}
+
+export async function clearSiyuanSyncStatus(): Promise<SyncJobStatusResponse> {
+  const res = await send<ApiResponse<SyncJobStatusResponse>>(SIYUAN_MESSAGE_TYPES.CLEAR_SYNC_STATUS);
+  return unwrap(res);
+}
+
 export async function syncNotionConversations(conversationIds: number[]): Promise<SyncStartAck> {
   const ids = normalizeSyncConversationIds(conversationIds);
   if (!ids.length) throw new Error('No conversations selected');
@@ -97,5 +108,12 @@ export async function syncGithubConversations(conversationIds: number[]): Promis
   const ids = normalizeSyncConversationIds(conversationIds);
   if (!ids.length) throw new Error('No conversations selected');
   const res = await send<ApiResponse<SyncStartAck>>(GITHUB_MESSAGE_TYPES.SYNC_CONVERSATIONS, { conversationIds: ids });
+  return unwrap(res);
+}
+
+export async function syncSiyuanConversations(conversationIds: number[]): Promise<SyncStartAck> {
+  const ids = normalizeSyncConversationIds(conversationIds);
+  if (!ids.length) throw new Error('No conversations selected');
+  const res = await send<ApiResponse<SyncStartAck>>(SIYUAN_MESSAGE_TYPES.SYNC_CONVERSATIONS, { conversationIds: ids });
   return unwrap(res);
 }

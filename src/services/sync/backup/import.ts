@@ -8,6 +8,7 @@ import { saveFeishuOAuthConfig } from '@services/sync/feishu/auth/oauth';
 import { FEISHU_OAUTH_TOKEN_KEY, replaceFeishuOAuthToken } from '@services/sync/feishu/auth/token-store';
 import { NOTION_TOKEN_KEY, replaceNotionConnectionToken } from '@services/sync/notion/auth/token-store';
 import { OBSIDIAN_STORAGE_KEYS, saveObsidianSettings } from '@services/sync/obsidian/settings-store';
+import { SIYUAN_STORAGE_KEYS, saveSiyuanSettings } from '@services/sync/siyuan/settings-store';
 import { normalizeAttachmentFolder } from '@services/sync/shared/markdown-attachment-path';
 import {
   GITHUB_AUTH_STATE_KEY,
@@ -214,6 +215,10 @@ async function applyImportedStorageSettings(filteredSettings: Record<string, unk
     ? directSettings[OBSIDIAN_STORAGE_KEYS.apiKey]
     : null;
   delete directSettings[OBSIDIAN_STORAGE_KEYS.apiKey];
+  const siyuanApiToken = Object.prototype.hasOwnProperty.call(directSettings, SIYUAN_STORAGE_KEYS.apiToken)
+    ? directSettings[SIYUAN_STORAGE_KEYS.apiToken]
+    : null;
+  delete directSettings[SIYUAN_STORAGE_KEYS.apiToken];
   const hasDisplayMode = Object.prototype.hasOwnProperty.call(directSettings, INPAGE_DISPLAY_MODE_STORAGE_KEY);
   const displayMode = directSettings[INPAGE_DISPLAY_MODE_STORAGE_KEY];
   delete directSettings[INPAGE_DISPLAY_MODE_STORAGE_KEY];
@@ -251,6 +256,7 @@ async function applyImportedStorageSettings(filteredSettings: Record<string, unk
   if (notionToken) await replaceNotionConnectionToken(notionToken);
   if (feishuToken) await replaceFeishuOAuthToken(feishuToken);
   if (obsidianApiKey != null) await saveObsidianSettings({ apiKey: obsidianApiKey });
+  if (siyuanApiToken != null) await saveSiyuanSettings({ apiToken: siyuanApiToken });
   if (githubAuthState) await replaceGithubAuthState(githubAuthState);
 }
 

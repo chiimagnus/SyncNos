@@ -16,14 +16,17 @@ const syncNotionConversations = vi.fn();
 const syncObsidianConversations = vi.fn();
 const syncFeishuConversations = vi.fn();
 const syncGithubConversations = vi.fn();
+const syncSiyuanConversations = vi.fn();
 const clearNotionSyncJobStatus = vi.fn();
 const clearObsidianSyncStatus = vi.fn();
 const clearFeishuSyncStatus = vi.fn();
 const clearGithubSyncStatus = vi.fn();
+const clearSiyuanSyncStatus = vi.fn();
 const getNotionSyncJobStatus = vi.fn();
 const getObsidianSyncStatus = vi.fn();
 const getFeishuSyncStatus = vi.fn();
 const getGithubSyncStatus = vi.fn();
+const getSiyuanSyncStatus = vi.fn();
 const readSyncJobSnapshots = vi.fn();
 
 const storageEventMocks = vi.hoisted(() => ({
@@ -62,14 +65,17 @@ vi.mock('@services/sync/repo', () => ({
   clearGithubSyncStatus: (...args: any[]) => clearGithubSyncStatus(...args),
   clearNotionSyncJobStatus: (...args: any[]) => clearNotionSyncJobStatus(...args),
   clearObsidianSyncStatus: (...args: any[]) => clearObsidianSyncStatus(...args),
+  clearSiyuanSyncStatus: (...args: any[]) => clearSiyuanSyncStatus(...args),
   syncFeishuConversations: (...args: any[]) => syncFeishuConversations(...args),
   syncGithubConversations: (...args: any[]) => syncGithubConversations(...args),
   syncNotionConversations: (...args: any[]) => syncNotionConversations(...args),
   syncObsidianConversations: (...args: any[]) => syncObsidianConversations(...args),
+  syncSiyuanConversations: (...args: any[]) => syncSiyuanConversations(...args),
   getFeishuSyncStatus: (...args: any[]) => getFeishuSyncStatus(...args),
   getGithubSyncStatus: (...args: any[]) => getGithubSyncStatus(...args),
   getNotionSyncJobStatus: (...args: any[]) => getNotionSyncJobStatus(...args),
   getObsidianSyncStatus: (...args: any[]) => getObsidianSyncStatus(...args),
+  getSiyuanSyncStatus: (...args: any[]) => getSiyuanSyncStatus(...args),
 }));
 
 vi.mock('../../src/platform/webext/tabs', () => ({
@@ -174,14 +180,17 @@ describe('Conversations sync feedback', () => {
     syncObsidianConversations.mockReset();
     syncFeishuConversations.mockReset();
     syncGithubConversations.mockReset();
+    syncSiyuanConversations.mockReset();
     clearNotionSyncJobStatus.mockReset();
     clearObsidianSyncStatus.mockReset();
     clearFeishuSyncStatus.mockReset();
     clearGithubSyncStatus.mockReset();
+    clearSiyuanSyncStatus.mockReset();
     getNotionSyncJobStatus.mockReset();
     getObsidianSyncStatus.mockReset();
     getFeishuSyncStatus.mockReset();
     getGithubSyncStatus.mockReset();
+    getSiyuanSyncStatus.mockReset();
     readSyncJobSnapshots.mockReset();
     storageEventMocks.subscribe.mockClear();
     storageEventMocks.unsubscribe.mockClear();
@@ -219,6 +228,11 @@ describe('Conversations sync feedback', () => {
       active: false,
       job: null,
     });
+    clearSiyuanSyncStatus.mockResolvedValue({
+      provider: 'siyuan',
+      active: false,
+      job: null,
+    });
     getNotionSyncJobStatus.mockResolvedValue({
       provider: 'notion',
       active: false,
@@ -231,11 +245,13 @@ describe('Conversations sync feedback', () => {
     });
     getFeishuSyncStatus.mockResolvedValue({ provider: 'feishu', active: false, job: null });
     getGithubSyncStatus.mockResolvedValue({ provider: 'github', active: false, job: null });
+    getSiyuanSyncStatus.mockResolvedValue({ provider: 'siyuan', active: false, job: null });
     readSyncJobSnapshots.mockResolvedValue({
       notion: null,
       obsidian: null,
       feishu: null,
       github: null,
+      siyuan: null,
     });
   });
 
@@ -287,13 +303,17 @@ describe('Conversations sync feedback', () => {
     getObsidianSyncStatus.mockClear();
     getFeishuSyncStatus.mockClear();
     getGithubSyncStatus.mockClear();
+    getSiyuanSyncStatus.mockClear();
   }
 
-  function expectStatusGetterCalls(expected: Partial<Record<'notion' | 'obsidian' | 'feishu' | 'github', number>>) {
+  function expectStatusGetterCalls(
+    expected: Partial<Record<'notion' | 'obsidian' | 'feishu' | 'github' | 'siyuan', number>>,
+  ) {
     expect(getNotionSyncJobStatus).toHaveBeenCalledTimes(expected.notion ?? 0);
     expect(getObsidianSyncStatus).toHaveBeenCalledTimes(expected.obsidian ?? 0);
     expect(getFeishuSyncStatus).toHaveBeenCalledTimes(expected.feishu ?? 0);
     expect(getGithubSyncStatus).toHaveBeenCalledTimes(expected.github ?? 0);
+    expect(getSiyuanSyncStatus).toHaveBeenCalledTimes(expected.siyuan ?? 0);
   }
 
   function selectFirstConversation() {
@@ -491,7 +511,7 @@ describe('Conversations sync feedback', () => {
     await renderFeedbackProbe();
     await vi.waitFor(() => expect(getGithubSyncStatus).toHaveBeenCalledTimes(1));
 
-    expectStatusGetterCalls({ notion: 1, obsidian: 1, feishu: 1, github: 1 });
+    expectStatusGetterCalls({ notion: 1, obsidian: 1, feishu: 1, github: 1, siyuan: 1 });
   });
 
   it.each([
@@ -499,6 +519,7 @@ describe('Conversations sync feedback', () => {
     ['obsidian', syncObsidianConversations, getObsidianSyncStatus],
     ['feishu', syncFeishuConversations, getFeishuSyncStatus],
     ['github', syncGithubConversations, getGithubSyncStatus],
+    ['siyuan', syncSiyuanConversations, getSiyuanSyncStatus],
   ] as const)(
     'converges a successful %s start with only the target provider status read',
     async (provider, starter, getter) => {
@@ -696,7 +717,7 @@ describe('Conversations sync feedback', () => {
 
     await emitStorageChanges({ [SYNC_JOB_STORAGE_KEYS.notion]: { newValue: terminal } });
 
-    expectStatusGetterCalls({ notion: 1, obsidian: 1, feishu: 1, github: 1 });
+    expectStatusGetterCalls({ notion: 1, obsidian: 1, feishu: 1, github: 1, siyuan: 1 });
     expect(latestFeedback?.feedback).toMatchObject({ provider: 'notion', phase: 'running' });
     expect(latestFeedback?.feedback.summary).toBeNull();
 
@@ -725,7 +746,7 @@ describe('Conversations sync feedback', () => {
 
     await emitStorageChanges({ [SYNC_JOB_STORAGE_KEYS.notion]: { newValue: terminal } });
 
-    expectStatusGetterCalls({ notion: 1, obsidian: 1, feishu: 1, github: 1 });
+    expectStatusGetterCalls({ notion: 1, obsidian: 1, feishu: 1, github: 1, siyuan: 1 });
     expect(latestFeedback?.feedback).toMatchObject({ provider: 'notion', phase: 'running', summary: null });
 
     clearStatusGetterCalls();
@@ -900,7 +921,7 @@ describe('Conversations sync feedback', () => {
       job: null,
     });
     await emitStorageChanges({ [SYNC_JOB_STORAGE_KEYS.notion]: { newValue: null } });
-    expectStatusGetterCalls({ notion: 1, obsidian: 1, feishu: 1, github: 1 });
+    expectStatusGetterCalls({ notion: 1, obsidian: 1, feishu: 1, github: 1, siyuan: 1 });
     expect(latestFeedback?.feedback).toMatchObject({ provider: null, phase: 'idle' });
   });
 
@@ -1025,7 +1046,7 @@ describe('Conversations sync feedback', () => {
     getNotionSyncJobStatus.mockImplementationOnce(() => handoffRead.promise);
 
     await emitStorageChanges({ [SYNC_JOB_STORAGE_KEYS.notion]: { newValue: terminal } });
-    expectStatusGetterCalls({ notion: 1, obsidian: 1, feishu: 1, github: 1 });
+    expectStatusGetterCalls({ notion: 1, obsidian: 1, feishu: 1, github: 1, siyuan: 1 });
 
     await act(async () => {
       vi.advanceTimersByTime(1_500);
@@ -1360,6 +1381,7 @@ describe('Conversations sync feedback', () => {
     ['obsidian', syncObsidianConversations, getObsidianSyncStatus],
     ['feishu', syncFeishuConversations, getFeishuSyncStatus],
     ['github', syncGithubConversations, getGithubSyncStatus],
+    ['siyuan', syncSiyuanConversations, getSiyuanSyncStatus],
   ] as const)(
     'attaches %s conflict with only the target status read even before durable progress exists',
     async (provider, starter, getter) => {

@@ -269,6 +269,9 @@ beforeEach(() => {
       };
       return ok(snapshot);
     }
+    if (type === 'siyuanGetSettings') {
+      return ok({ apiBaseUrl: 'http://127.0.0.1:6806', apiTokenPresent: false, apiTokenMasked: '', location: null });
+    }
     if (type === 'githubGetSettings') {
       return ok({
         settings: { repository: '', branch: '', defaults: { repository: '', branch: '' } },

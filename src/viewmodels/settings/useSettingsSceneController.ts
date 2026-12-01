@@ -21,7 +21,10 @@ import {
   GITHUB_MESSAGE_TYPES,
   NOTION_MESSAGE_TYPES,
   OBSIDIAN_MESSAGE_TYPES,
+  SIYUAN_MESSAGE_TYPES,
 } from '@services/protocols/message-contracts';
+import type { SiyuanDocLocation } from '@services/sync/siyuan/siyuan-kernel-client';
+import type { SiyuanSaveLocation } from '@services/sync/siyuan/settings-store';
 import { MARKDOWN_READING_PROFILE_STORAGE_KEY } from '@services/protocols/markdown-reading-profile-storage';
 import { AI_CHAT_INCLUDE_THINKING_STORAGE_KEY } from '@services/shared/thinking-block';
 import { send } from '@services/shared/runtime';
@@ -88,10 +91,12 @@ const NOTION_SYNC_PROVIDER_ENABLED_KEY = syncProviderEnabledStorageKey('notion')
 const OBSIDIAN_SYNC_PROVIDER_ENABLED_KEY = syncProviderEnabledStorageKey('obsidian');
 const FEISHU_SYNC_PROVIDER_ENABLED_KEY = syncProviderEnabledStorageKey('feishu');
 const GITHUB_SYNC_PROVIDER_ENABLED_KEY = syncProviderEnabledStorageKey('github');
+const SIYUAN_SYNC_PROVIDER_ENABLED_KEY = syncProviderEnabledStorageKey('siyuan');
 const NOTION_AUTO_SYNC_ENABLED_STORAGE_KEY = autoSyncEnabledStorageKey('notion');
 const OBSIDIAN_AUTO_SYNC_ENABLED_STORAGE_KEY = autoSyncEnabledStorageKey('obsidian');
 const FEISHU_AUTO_SYNC_ENABLED_STORAGE_KEY = autoSyncEnabledStorageKey('feishu');
 const GITHUB_AUTO_SYNC_ENABLED_STORAGE_KEY = autoSyncEnabledStorageKey('github');
+const SIYUAN_AUTO_SYNC_ENABLED_STORAGE_KEY = autoSyncEnabledStorageKey('siyuan');
 function isFirefoxFamilyBrowser() {
   try {
     const ua = String(globalThis.navigator?.userAgent || '').toLowerCase();
@@ -389,6 +394,22 @@ export function useSettingsSceneController(args: UseSettingsSceneControllerArgs)
   const [obsidianStatus, setObsidianStatus] = useState<string>(t('statusIdle'));
   const [obsidianSyncEnabled, setObsidianSyncEnabled] = useState(true);
   const [obsidianAutoSyncEnabled, setObsidianAutoSyncEnabled] = useState(false);
+
+  // SiYuan
+  const [siyuanApiBaseUrl, setSiyuanApiBaseUrl] = useState<string>('');
+  const [siyuanApiTokenDraft, setSiyuanApiTokenDraft] = useState<string>('');
+  const [siyuanApiTokenPresent, setSiyuanApiTokenPresent] = useState<boolean>(false);
+  const [siyuanApiTokenMasked, setSiyuanApiTokenMasked] = useState<string>('');
+  const [siyuanLocation, setSiyuanLocation] = useState<SiyuanSaveLocation | null>(null);
+  const [siyuanSearchQuery, setSiyuanSearchQuery] = useState<string>('');
+  const [siyuanLocationCandidates, setSiyuanLocationCandidates] = useState<SiyuanDocLocation[] | null>(null);
+  const [siyuanSearchingLocations, setSiyuanSearchingLocations] = useState<boolean>(false);
+  const [siyuanSearchError, setSiyuanSearchError] = useState<string>('');
+  const siyuanSearchGenerationRef = useRef(0);
+  const siyuanPersistedBaseUrlRef = useRef('');
+  const [siyuanStatus, setSiyuanStatus] = useState<string>(t('statusIdle'));
+  const [siyuanSyncEnabled, setSiyuanSyncEnabled] = useState(true);
+  const [siyuanAutoSyncEnabled, setSiyuanAutoSyncEnabled] = useState(false);
 
   // GitHub
   const [githubAuth, setGithubAuth] = useState<GithubAuthSummary>({ state: 'disconnected' });
@@ -819,6 +840,7 @@ export function useSettingsSceneController(args: UseSettingsSceneControllerArgs)
       feishuConfigRes,
       local,
       obsidianRes,
+      siyuanRes,
       githubRes,
       antiHotlinkRulesDraft,
       effectiveInpageDisplayMode,
@@ -835,10 +857,12 @@ export function useSettingsSceneController(args: UseSettingsSceneControllerArgs)
         FEISHU_SYNC_PROVIDER_ENABLED_KEY,
         OBSIDIAN_SYNC_PROVIDER_ENABLED_KEY,
         GITHUB_SYNC_PROVIDER_ENABLED_KEY,
+        SIYUAN_SYNC_PROVIDER_ENABLED_KEY,
         NOTION_AUTO_SYNC_ENABLED_STORAGE_KEY,
         OBSIDIAN_AUTO_SYNC_ENABLED_STORAGE_KEY,
         FEISHU_AUTO_SYNC_ENABLED_STORAGE_KEY,
         GITHUB_AUTO_SYNC_ENABLED_STORAGE_KEY,
+        SIYUAN_AUTO_SYNC_ENABLED_STORAGE_KEY,
         'ai_chat_auto_save_enabled',
         CHATGPT_API_CAPTURE_ENABLED_STORAGE_KEY,
         AI_CHAT_INCLUDE_THINKING_STORAGE_KEY,
@@ -851,6 +875,7 @@ export function useSettingsSceneController(args: UseSettingsSceneControllerArgs)
         CLI_INTEGRATION_ENABLED_STORAGE_KEY,
       ]),
       send<ApiResponse<any>>(OBSIDIAN_MESSAGE_TYPES.GET_SETTINGS, {}),
+      send<ApiResponse<any>>(SIYUAN_MESSAGE_TYPES.GET_SETTINGS, {}),
       send<ApiResponse<any>>(GITHUB_MESSAGE_TYPES.GET_SETTINGS, {}),
       loadAntiHotlinkRulesForSettings({ forceRefresh: true }),
       readEffectiveInpageDisplayMode(),
@@ -885,6 +910,8 @@ export function useSettingsSceneController(args: UseSettingsSceneControllerArgs)
     setObsidianAutoSyncEnabled(local?.[OBSIDIAN_AUTO_SYNC_ENABLED_STORAGE_KEY] === true);
     setGithubSyncEnabled(local?.[GITHUB_SYNC_PROVIDER_ENABLED_KEY] !== false);
     setGithubAutoSyncEnabled(local?.[GITHUB_AUTO_SYNC_ENABLED_STORAGE_KEY] === true);
+    setSiyuanSyncEnabled(local?.[SIYUAN_SYNC_PROVIDER_ENABLED_KEY] !== false);
+    setSiyuanAutoSyncEnabled(local?.[SIYUAN_AUTO_SYNC_ENABLED_STORAGE_KEY] === true);
     applyCliIntegrationStatus(local?.[CLI_INTEGRATION_ENABLED_STORAGE_KEY] === true, cliIntegrationCapability);
 
     const feishuConfig = unwrap(feishuConfigRes);
@@ -939,6 +966,16 @@ export function useSettingsSceneController(args: UseSettingsSceneControllerArgs)
     applyObsidianPaths(obsidianSettings || {});
     setObsidianApiKeyDraft('');
     setObsidianStatus(t('statusIdle'));
+
+    const siyuanSettings = unwrap(siyuanRes);
+    const persistedSiyuanUrl = String(siyuanSettings?.apiBaseUrl || '');
+    siyuanPersistedBaseUrlRef.current = persistedSiyuanUrl;
+    setSiyuanApiBaseUrl(persistedSiyuanUrl);
+    setSiyuanApiTokenPresent(!!siyuanSettings?.apiTokenPresent);
+    setSiyuanApiTokenMasked(String(siyuanSettings?.apiTokenMasked || ''));
+    setSiyuanLocation(siyuanSettings?.location ?? null);
+    setSiyuanApiTokenDraft('');
+    setSiyuanStatus(t('statusIdle'));
 
     const githubSettings = unwrap(githubRes);
     applyGithubSettingsResponse(githubSettings, githubAuthRequestSeq);
@@ -1004,6 +1041,14 @@ export function useSettingsSceneController(args: UseSettingsSceneControllerArgs)
       if (Object.prototype.hasOwnProperty.call(changes, GITHUB_AUTO_SYNC_ENABLED_STORAGE_KEY)) {
         const nextValue = changes[GITHUB_AUTO_SYNC_ENABLED_STORAGE_KEY]?.newValue;
         setGithubAutoSyncEnabled(nextValue === true);
+      }
+      if (Object.prototype.hasOwnProperty.call(changes, SIYUAN_SYNC_PROVIDER_ENABLED_KEY)) {
+        const nextValue = changes[SIYUAN_SYNC_PROVIDER_ENABLED_KEY]?.newValue;
+        setSiyuanSyncEnabled(nextValue !== false);
+      }
+      if (Object.prototype.hasOwnProperty.call(changes, SIYUAN_AUTO_SYNC_ENABLED_STORAGE_KEY)) {
+        const nextValue = changes[SIYUAN_AUTO_SYNC_ENABLED_STORAGE_KEY]?.newValue;
+        setSiyuanAutoSyncEnabled(nextValue === true);
       }
       if (Object.prototype.hasOwnProperty.call(changes, GITHUB_AUTH_STATE_KEY)) {
         void refreshGithubAuthFromStorageSignal();
@@ -1304,6 +1349,32 @@ export function useSettingsSceneController(args: UseSettingsSceneControllerArgs)
           setObsidianAutoSyncEnabled(enabled);
         },
         { fallbackMessage: 'save obsidian auto sync enabled failed' },
+      );
+    },
+    [runTask],
+  );
+
+  const onToggleSiyuanSyncEnabled = useCallback(
+    async (enabled: boolean) => {
+      await runTask(
+        async () => {
+          await setSyncProviderEnabled('siyuan', enabled);
+          setSiyuanSyncEnabled(enabled);
+        },
+        { fallbackMessage: 'save siyuan sync enabled failed' },
+      );
+    },
+    [runTask],
+  );
+
+  const onToggleSiyuanAutoSyncEnabled = useCallback(
+    async (enabled: boolean) => {
+      await runTask(
+        async () => {
+          await setAutoSyncEnabled('siyuan', enabled);
+          setSiyuanAutoSyncEnabled(enabled);
+        },
+        { fallbackMessage: 'save siyuan auto sync enabled failed' },
       );
     },
     [runTask],
@@ -1821,6 +1892,132 @@ export function useSettingsSceneController(args: UseSettingsSceneControllerArgs)
       },
     );
   }, [runTask]);
+
+  const onSearchSiyuanLocations = useCallback(
+    async (keyword?: string) => {
+      const generation = siyuanSearchGenerationRef.current + 1;
+      siyuanSearchGenerationRef.current = generation;
+      setSiyuanSearchingLocations(true);
+      setSiyuanSearchError('');
+      try {
+        const data = unwrap(
+          await send<ApiResponse<{ items?: SiyuanDocLocation[] }>>(SIYUAN_MESSAGE_TYPES.SEARCH_DOCS, {
+            keyword: keyword ?? siyuanSearchQuery,
+          }),
+        );
+        if (siyuanSearchGenerationRef.current !== generation) return;
+        setSiyuanLocationCandidates(Array.isArray(data?.items) ? data.items : []);
+      } catch (error) {
+        if (siyuanSearchGenerationRef.current !== generation) return;
+        setSiyuanSearchError(toErrorMessage(error, 'failed'));
+      } finally {
+        if (siyuanSearchGenerationRef.current === generation) {
+          setSiyuanSearchingLocations(false);
+        }
+      }
+    },
+    [siyuanSearchQuery],
+  );
+
+  const onSaveSiyuanSettings = useCallback(
+    async ({ includeApiToken }: { includeApiToken?: boolean } = {}) => {
+      const apiBaseUrl = siyuanApiBaseUrl;
+      const apiToken = includeApiToken && siyuanApiTokenDraft.trim() ? siyuanApiTokenDraft : undefined;
+      await runTask(
+        async () => {
+          if (!apiToken && apiBaseUrl === siyuanPersistedBaseUrlRef.current) return;
+          setError(null);
+          setSiyuanStatus(t('statusSaving'));
+          const data = unwrap(
+            await send<ApiResponse<any>>(SIYUAN_MESSAGE_TYPES.SAVE_SETTINGS, {
+              apiBaseUrl,
+              ...(apiToken === undefined ? {} : { apiToken }),
+            }),
+          );
+          const persistedUrl = String(data?.apiBaseUrl || '');
+          siyuanPersistedBaseUrlRef.current = persistedUrl;
+          setSiyuanApiBaseUrl((current) => (current === apiBaseUrl ? persistedUrl : current));
+          setSiyuanApiTokenPresent(!!data?.apiTokenPresent);
+          setSiyuanApiTokenMasked(String(data?.apiTokenMasked || ''));
+          if (apiToken !== undefined) setSiyuanApiTokenDraft((current) => (current === apiToken ? '' : current));
+          setSiyuanStatus(t('statusSaved'));
+        },
+        {
+          useBusy: false,
+          clearError: false,
+          fallbackMessage: 'failed',
+          onError: () => setSiyuanStatus(t('statusError')),
+        },
+      );
+    },
+    [runTask, siyuanApiBaseUrl, siyuanApiTokenDraft],
+  );
+
+  const onSelectSiyuanLocation = useCallback(
+    async (candidate: SiyuanDocLocation) => {
+      await runTask(
+        async () => {
+          setSiyuanStatus(t('statusSaving'));
+          const data = unwrap(
+            await send<ApiResponse<any>>(SIYUAN_MESSAGE_TYPES.SAVE_SETTINGS, {
+              location: {
+                notebookId: candidate.notebookId,
+                notebookName: candidate.notebookName,
+                parentPath: candidate.path,
+                parentHPath: candidate.hPath,
+              },
+            }),
+          );
+          setSiyuanLocation(data?.location ?? null);
+          setSiyuanStatus(t('statusSaved'));
+        },
+        {
+          fallbackMessage: 'save siyuan location failed',
+          onError: () => setSiyuanStatus(t('statusError')),
+        },
+      );
+    },
+    [runTask],
+  );
+
+  const onTestSiyuanConnection = useCallback(async () => {
+    setSiyuanStatus(t('statusTesting'));
+    const apiBaseUrl = siyuanApiBaseUrl;
+    const apiToken = siyuanApiTokenDraft.trim() ? siyuanApiTokenDraft : undefined;
+
+    await runTask(
+      async () => {
+        if (apiToken !== undefined || apiBaseUrl !== siyuanPersistedBaseUrlRef.current) {
+          const saved = unwrap(
+            await send<ApiResponse<any>>(SIYUAN_MESSAGE_TYPES.SAVE_SETTINGS, {
+              apiBaseUrl,
+              ...(apiToken === undefined ? {} : { apiToken }),
+            }),
+          );
+          const persistedUrl = String(saved?.apiBaseUrl || '');
+          siyuanPersistedBaseUrlRef.current = persistedUrl;
+          setSiyuanApiBaseUrl((current) => (current === apiBaseUrl ? persistedUrl : current));
+          setSiyuanApiTokenPresent(!!saved?.apiTokenPresent);
+          setSiyuanApiTokenMasked(String(saved?.apiTokenMasked || ''));
+          if (apiToken !== undefined) setSiyuanApiTokenDraft((current) => (current === apiToken ? '' : current));
+        }
+        const response = await send<ApiResponse<any>>(SIYUAN_MESSAGE_TYPES.TEST_CONNECTION, {});
+        const data = unwrap(response);
+        const ok = data && data.ok === true;
+        const message = data && data.message ? String(data.message) : '';
+        setSiyuanStatus(
+          ok ? `${t('statusOk')} ✓ ${message}`.trim() : `${t('statusError')}: ${message || t('phaseFailed')}`,
+        );
+        if (ok) void onSearchSiyuanLocations(siyuanSearchQuery);
+      },
+      {
+        fallbackMessage: 'failed',
+        onError: (message) => {
+          setSiyuanStatus(`${t('statusError')}: ${message}`);
+        },
+      },
+    );
+  }, [onSearchSiyuanLocations, runTask, siyuanApiBaseUrl, siyuanApiTokenDraft, siyuanSearchQuery]);
 
   const onChangeInpageDisplayMode = useCallback(
     async (next: InpageDisplayMode) => {
@@ -2430,6 +2627,28 @@ export function useSettingsSceneController(args: UseSettingsSceneControllerArgs)
     obsidianStatus,
     onSaveObsidianSettings,
     onTestObsidianConnection,
+
+    siyuanSyncEnabled,
+    onToggleSiyuanSyncEnabled,
+    siyuanAutoSyncEnabled,
+    onToggleSiyuanAutoSyncEnabled,
+    siyuanApiBaseUrl,
+    setSiyuanApiBaseUrl,
+    siyuanApiTokenDraft,
+    setSiyuanApiTokenDraft,
+    siyuanApiTokenPresent,
+    siyuanApiTokenMasked,
+    siyuanLocation,
+    siyuanSearchQuery,
+    setSiyuanSearchQuery,
+    siyuanLocationCandidates,
+    siyuanSearchingLocations,
+    siyuanSearchError,
+    siyuanStatus,
+    onSaveSiyuanSettings,
+    onSearchSiyuanLocations,
+    onSelectSiyuanLocation,
+    onTestSiyuanConnection,
 
     githubAuth,
     githubAccount,

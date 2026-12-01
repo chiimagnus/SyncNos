@@ -41,6 +41,7 @@ describe('sync provider gate', () => {
       'webclipper_sync_provider_notion_enabled',
       'webclipper_sync_provider_feishu_enabled',
       'webclipper_sync_provider_github_enabled',
+      'webclipper_sync_provider_siyuan_enabled',
     ]);
     expect(
       hasSyncProviderEnabledStorageChange({ webclipper_sync_provider_github_enabled: { newValue: false } }, 'local'),
@@ -57,7 +58,8 @@ describe('sync provider gate', () => {
     expect(await isSyncProviderEnabled('obsidian')).toBe(true);
     expect(await isSyncProviderEnabled('feishu')).toBe(true);
     expect(await isSyncProviderEnabled('github')).toBe(true);
-    expect(await getEnabledSyncProviders()).toEqual(['obsidian', 'notion', 'feishu', 'github']);
+    expect(await isSyncProviderEnabled('siyuan')).toBe(true);
+    expect(await getEnabledSyncProviders()).toEqual(['obsidian', 'notion', 'feishu', 'github', 'siyuan']);
   });
 
   it('propagates storage failures instead of treating them as enabled or successfully persisted', async () => {
@@ -90,6 +92,10 @@ describe('sync provider gate', () => {
     await setSyncProviderEnabled('github', false);
     expect(await isSyncProviderEnabled('github')).toBe(false);
     expect(await ensureSyncProviderEnabled('github')).toEqual({ code: 'sync_provider_disabled', provider: 'github' });
+
+    await setSyncProviderEnabled('siyuan', false);
+    expect(await isSyncProviderEnabled('siyuan')).toBe(false);
+    expect(await ensureSyncProviderEnabled('siyuan')).toEqual({ code: 'sync_provider_disabled', provider: 'siyuan' });
     expect(await getEnabledSyncProviders()).toEqual(['obsidian', 'notion']);
   });
 });

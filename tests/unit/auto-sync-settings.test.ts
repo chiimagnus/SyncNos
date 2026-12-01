@@ -20,11 +20,12 @@ describe('auto-sync settings', () => {
     store = {};
   });
 
-  it('owns the four provider storage-key mappings', () => {
+  it('owns the provider storage-key mappings', () => {
     expect(autoSyncEnabledStorageKey('notion')).toBe('notion_auto_sync_enabled_v1');
     expect(autoSyncEnabledStorageKey('obsidian')).toBe('obsidian_auto_sync_enabled_v1');
     expect(autoSyncEnabledStorageKey('feishu')).toBe('feishu_auto_sync_enabled_v1');
     expect(autoSyncEnabledStorageKey('github')).toBe('github_auto_sync_enabled_v1');
+    expect(autoSyncEnabledStorageKey('siyuan')).toBe('siyuan_auto_sync_enabled_v1');
   });
 
   it('defaults false and persists explicit booleans', async () => {

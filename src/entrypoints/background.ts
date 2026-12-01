@@ -18,6 +18,7 @@ import { registerNotionSettingsHandlers } from '@services/sync/notion/settings-b
 import { registerObsidianSettingsHandlers } from '@services/sync/obsidian/settings-background-handlers';
 import { registerFeishuSettingsHandlers } from '@services/sync/feishu/settings-background-handlers';
 import { registerGithubSettingsHandlers } from '@services/sync/github/settings-background-handlers';
+import { registerSiyuanSettingsHandlers } from '@services/sync/siyuan/settings-background-handlers';
 import { onInstalled } from '@platform/runtime/runtime';
 import { openOrFocusExtensionAppTab } from '@platform/webext/extension-app';
 import { registerClipperContextMenu } from '@platform/context-menus/clipper-context-menu';
@@ -99,6 +100,11 @@ export default defineBackground(() => {
   registerGithubSettingsHandlers(router, {
     runExclusiveMaintenance: services.githubSyncOrchestrator.runExclusiveMaintenance,
   });
+  registerSiyuanSettingsHandlers(router, {
+    getInstanceId: getBackgroundInstanceId,
+    testSiyuanConnection: (input) => services.siyuanSyncOrchestrator.testConnection(input),
+    searchSiyuanDocs: (input) => services.siyuanSyncOrchestrator.searchDocs(input),
+  });
   registerUiMessageHandlers(router, {
     ensureLocaleReady: ensureBackgroundLocaleReady,
     findSavedConversationForPage,
@@ -111,6 +117,7 @@ export default defineBackground(() => {
     obsidianSyncOrchestrator: services.obsidianSyncOrchestrator,
     feishuSyncOrchestrator: services.feishuSyncOrchestrator,
     githubSyncOrchestrator: services.githubSyncOrchestrator,
+    siyuanSyncOrchestrator: services.siyuanSyncOrchestrator,
   });
   registerBackgroundKeyboardShortcuts({
     dispatchMessage: (message) => router.dispatch(message),
@@ -179,6 +186,11 @@ export default defineBackground(() => {
       isRunActive: () => services.githubSyncOrchestrator.isRunActive(),
       reconcile: () => services.githubSyncOrchestrator.reconcileStartupSyncJob(),
       flush: () => services.autoSync.githubScheduler.flush(),
+    },
+    siyuan: {
+      isRunActive: () => services.siyuanSyncOrchestrator.isRunActive(),
+      reconcile: () => services.siyuanSyncOrchestrator.reconcileStartupSyncJob(),
+      flush: () => services.autoSync.siyuanScheduler.flush(),
     },
   } as const;
 

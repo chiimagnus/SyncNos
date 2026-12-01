@@ -310,6 +310,9 @@ beforeEach(() => {
         videoFolder: '',
       });
     }
+    if (type === 'siyuanGetSettings') {
+      return ok({ apiBaseUrl: 'http://127.0.0.1:6806', apiTokenPresent: false, apiTokenMasked: '', location: null });
+    }
     if (type === GITHUB_MESSAGE_TYPES.GET_SETTINGS) {
       const next = settingsResponses.shift();
       return typeof next === 'function' ? next() : (next ?? ok(githubSettingsData));

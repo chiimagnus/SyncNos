@@ -94,6 +94,8 @@ const EXPECTED_KEYS = [
   'provider.feishu.auto-sync',
   'provider.github.enabled',
   'provider.github.auto-sync',
+  'provider.siyuan.enabled',
+  'provider.siyuan.auto-sync',
   'reader.prefs',
   'reader.tts.ai-api-key',
 ] as const;

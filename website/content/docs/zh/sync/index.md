@@ -1,6 +1,6 @@
 ---
 title: 同步概览
-description: 把本地内容同步到 Notion、Obsidian、飞书或 GitHub。
+description: 把本地内容同步到 Notion、Obsidian、思源笔记、飞书或 GitHub。
 ---
 
 同步是可选的；不连接外部服务也可以正常使用 SyncNos。
@@ -11,6 +11,7 @@ description: 把本地内容同步到 Notion、Obsidian、飞书或 GitHub。
 | --- | --- |
 | [Notion](/docs/sync/notion/) | 按内容类型整理到数据库，支持默认或自建集成连接 |
 | [Obsidian](/docs/sync/obsidian/) | 本地 Markdown 笔记，可自定义目录及按域名分类 |
+| [思源笔记](/docs/sync/siyuan/) | 思源工作空间文档，支持搜索保存位置并在原文档保留双链更新 |
 | [飞书](/docs/sync/feishu/) | 飞书云文档 |
 | [GitHub](/docs/sync/github/) | Markdown 仓库，可自定义目录及按域名分类 |
 

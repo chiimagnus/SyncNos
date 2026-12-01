@@ -1,6 +1,6 @@
 # Privacy Policy
 
-**Last Updated: 2026-11-30**
+**Last Updated: 2026-12-01**
 
 This policy covers SyncNos WebClipper on supported Chromium, Firefox-family, and Safari builds.
 
@@ -34,7 +34,8 @@ sync mappings, cached images, article comments, and non-sensitive settings, whil
 secrets are excluded. In **Settings → Backup**, the optional
 **Include private data (for migration)** checkbox creates a Full Backup that also contains
 portable long-lived credentials such as Notion OAuth or internal integration tokens, Feishu OAuth
-tokens, a user-configured Feishu client secret, the Obsidian API key, connected GitHub auth tokens,
+tokens, a user-configured Feishu client secret, the Obsidian API key, the SiYuan API token,
+connected GitHub auth tokens,
 and the Reader TTS AI API key. This option is off by default and is not persisted.
 SyncNos does not add encryption to the Backup ZIP, so a Full Backup must be protected like a
 password file. Transient OAuth/Device
@@ -123,6 +124,13 @@ Obsidian sync uses the Local REST API plugin on the same computer. The current i
 accepts a local HTTP endpoint (default `http://127.0.0.1:27123`) and sends the configured API
 key in the authorization header. This path does not require a SyncNos cloud service.
 
+### SiYuan
+
+SiYuan sync connects to a user-configured SiYuan kernel HTTP API endpoint (default
+`http://127.0.0.1:6806`) and sends the configured API token in the `Authorization: Token ...`
+header when provided. Selected content and referenced images are written directly to that
+SiYuan workspace without using a SyncNos cloud service.
+
 ### GitHub
 
 GitHub sync uses GitHub App Device Flow and sends authorization, repository, Git, Markdown,
@@ -168,7 +176,7 @@ remote code.
 
 We do not sell your data. Data is sent to third parties only when required by a feature you
 configure or invoke, such as a sync provider, OAuth exchange service, image or subtitle host,
-or your local Obsidian service.
+or your local Obsidian or SiYuan service.
 
 ## Contact
 

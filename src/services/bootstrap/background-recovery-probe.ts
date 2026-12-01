@@ -7,6 +7,7 @@ import {
   GITHUB_AUTO_SYNC_QUEUE_STORAGE_KEY,
   NOTION_AUTO_SYNC_QUEUE_STORAGE_KEY,
   OBSIDIAN_AUTO_SYNC_QUEUE_STORAGE_KEY,
+  SIYUAN_AUTO_SYNC_QUEUE_STORAGE_KEY,
 } from '@services/sync/auto-sync/auto-sync-keys';
 import { normalizeAutoSyncQueue } from '@services/sync/auto-sync/auto-sync-scheduler-core';
 import { syncProviderEnabledStorageKey } from '@services/sync/sync-provider-gate';
@@ -19,6 +20,7 @@ const AUTO_SYNC_QUEUE_STORAGE_KEYS: Record<SyncProvider, string> = {
   obsidian: OBSIDIAN_AUTO_SYNC_QUEUE_STORAGE_KEY,
   feishu: FEISHU_AUTO_SYNC_QUEUE_STORAGE_KEY,
   github: GITHUB_AUTO_SYNC_QUEUE_STORAGE_KEY,
+  siyuan: SIYUAN_AUTO_SYNC_QUEUE_STORAGE_KEY,
 };
 
 type BackgroundRecoveryProviderProbe = {
