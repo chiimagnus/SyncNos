@@ -55,6 +55,15 @@ describe('SiYuan kernel client contract', () => {
     );
   });
 
+  it('renames the document by ID without changing its identity', async () => {
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(ok(null));
+    await createSiyuanClient(config, fetcher).rename(id, 'A / B');
+    expect(fetcher).toHaveBeenCalledWith(
+      config.baseUrl + '/api/filetree/renameDocByID',
+      expect.objectContaining({ body: JSON.stringify({ id, title: 'A / B' }) }),
+    );
+  });
+
   it('distinguishes an uncertain write from a retryable read failure', async () => {
     const fetcher = vi.fn<typeof fetch>().mockRejectedValue(new TypeError('network down'));
     const client = createSiyuanClient(config, fetcher);

@@ -243,7 +243,7 @@ async function resolveRequestedTargets({
         try {
           const settings = await getSiyuanSettings();
           if (baseline.target === (await siyuanTargetKey(settings))) {
-            url = `${normalizeSiyuanUrl(settings.baseUrl)}/?id=${baseline.id}`;
+            url = `${normalizeSiyuanUrl(settings.baseUrl)}/stage/build/desktop/?id=${baseline.id}`;
           }
         } catch {
           url = '';

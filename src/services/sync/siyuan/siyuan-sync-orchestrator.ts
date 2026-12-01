@@ -16,6 +16,7 @@ import { createSyncJobId, createSyncJobLifecycle } from '@services/sync/sync-job
 import { createSyncJobStore } from '@services/sync/sync-job-store';
 import { createSyncRunOwnership } from '@services/sync/sync-run-ownership';
 import { createSiyuanClient } from './client';
+import { createSiyuanDatabaseWriter, siyuanDatabaseProjection, siyuanStableId } from './database';
 import { getSiyuanConfig, SiyuanError, siyuanDestination, siyuanTargetKey } from './settings-store';
 
 const provider = 'siyuan' as const;
@@ -31,16 +32,13 @@ type RunInput = { conversationIds?: readonly number[]; instanceId?: string; jobI
 type Client = ReturnType<typeof createSiyuanClient>;
 type Snapshot = NonNullable<Awaited<ReturnType<Client['snapshot']>>>;
 
-async function documentId(identity: string) {
-  const hash = await sha256Hex(identity);
-  const date = new Date(Date.UTC(2000, 0, 1) + parseInt(hash.slice(0, 8), 16) * 1000);
-  const stamp = date.toISOString().slice(0, 19).replace(/\D/g, '');
-  const tail = (parseInt(hash.slice(8, 18), 16) % 36 ** 7).toString(36).padStart(7, '0');
-  return `${stamp}-${tail}`;
-}
-
 async function snapshotHash({ location, attrs, kramdown }: Snapshot) {
-  return sha256Hex(JSON.stringify([location.notebook, location.path, Object.entries(attrs).sort(), kramdown]));
+  // Database membership is separate from document content and may change while recovering a row write.
+  const documentAttrs = Object.entries(attrs)
+    .filter(([key]) => key !== 'av-names' && key !== 'custom-avs')
+    .sort();
+  const documentKramdown = kramdown.replace(/\{: [^\n]*\}\s*$/, (ial) => ial.replace(/ custom-avs="[^"]*"/g, ''));
+  return sha256Hex(JSON.stringify([location.notebook, location.path, documentAttrs, documentKramdown]));
 }
 
 function documentTitle(title: string) {
@@ -52,16 +50,6 @@ function documentTitle(title: string) {
     .trim();
   const clean = Array.from(cleaned).slice(0, 512).join('').trim();
   return clean && clean !== '.' && clean !== '..' ? clean : 'SyncNos';
-}
-
-function sourceLink(value: unknown) {
-  try {
-    const url = new URL(String(value ?? ''));
-    if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) return '';
-    return `[Source](<${url.href.replace(/[<>]/g, encodeURIComponent)}>)\n\n`;
-  } catch {
-    return '';
-  }
 }
 
 function assetExtension(blob: Blob) {
@@ -91,6 +79,8 @@ export function createSiyuanSyncOrchestrator(
     client: Client,
     target: string,
     destination: string,
+    parentId: string,
+    databaseWriter: ReturnType<typeof createSiyuanDatabaseWriter>,
     conversationId: number,
     lifecycle: ReturnType<typeof createSyncJobLifecycle>,
   ) {
@@ -99,16 +89,13 @@ export function createSiyuanSyncOrchestrator(
     const { source, conversationKey } = row.conversation;
     if (!source || !conversationKey)
       throw new SiyuanError('siyuan_missing_identity', 'Conversation identity is missing.');
-    const id = await documentId(JSON.stringify(['syncnos-siyuan-v1', destination, source, conversationKey]));
+    const id = await siyuanStableId(JSON.stringify(['syncnos-siyuan-v1', destination, source, conversationKey]));
     const baseline = readSiyuanContinuity(row.mapping);
     const previous = baseline?.target === target && baseline?.id === id ? baseline : null;
     await lifecycle.setItem(conversationId, {
       conversationTitle: row.conversation.title,
       currentStage: 'preparing_sync',
     });
-    const before = await client.snapshot(id);
-    const beforeHash = before ? await snapshotHash(before) : null;
-    if (beforeHash !== (previous?.remoteHash ?? null) || !!previous !== !!before) throw conflict();
 
     const messages = await deps.storage.getMessagesByConversationId(conversationId);
     if (!messages.length) throw new SiyuanError('siyuan_empty_conversation', 'No messages to sync.');
@@ -128,15 +115,19 @@ export function createSiyuanSyncOrchestrator(
       comments = parseArticleCommentDtos(await deps.storage.getArticleCommentsByConversationId(conversationId));
     }
     const title = documentTitle(row.conversation.title || '');
-    const markdown =
-      sourceLink(row.conversation.url) +
-      buildFullNoteMarkdown({
-        conversation: row.conversation,
-        messages,
-        comments,
-        commentTimeZone: 'utc',
-        includeFrontmatter: false,
-      });
+    const projection = siyuanDatabaseProjection(row.conversation);
+    const database = await databaseWriter.ensure(projection);
+    const allowedParents = [parentId, database.docId];
+    const before = await client.snapshot(id, allowedParents);
+    const beforeHash = before ? await snapshotHash(before) : null;
+    if (beforeHash !== (previous?.remoteHash ?? null) || !!previous !== !!before) throw conflict();
+    const markdown = buildFullNoteMarkdown({
+      conversation: row.conversation,
+      messages,
+      comments,
+      commentTimeZone: 'utc',
+      includeFrontmatter: false,
+    });
     const references = collectMarkdownImageReferences(markdown);
     const targets = [...new Set(references.map((ref) => ref.target))];
     const fileIds = [...new Set(targets.map(chatgptFileIdFromUrl).filter(Boolean))];
@@ -163,7 +154,11 @@ export function createSiyuanSyncOrchestrator(
     }
     const warnings = missing.size ? [{ code: 'image_missing', message: 'Some images were unavailable.' }] : [];
     const contentHash = await sha256Hex(JSON.stringify([title, markdown, [...slots]]));
-    if (previous?.contentHash === contentHash) return { mode: 'no_changes', warnings };
+    if (before && previous?.contentHash === contentHash && before.location.path.split('/').at(-2) === database.docId) {
+      const changed = await databaseWriter.syncRow(database, id, projection);
+      if (!changed) return { mode: 'no_changes', warnings };
+      return { mode: 'synced', warnings };
+    }
 
     await lifecycle.setItem(conversationId, { currentStage: 'writing_remote' });
     const paths = new Map<string, string>();
@@ -173,31 +168,23 @@ export function createSiyuanSyncOrchestrator(
       if (path) return { target: path };
       return missing.has(assetTarget) ? { replacement: '[Image unavailable]' } : null;
     });
-    const proof = crypto.randomUUID();
-    const proofUrl = `https://github.com/chiimagnus/SyncNos#${proof}`;
-    const projected = `Synced by [SyncNos](${proofUrl}).\n\n${body}`;
     if (before) {
-      const current = await client.snapshot(id);
+      const current = await client.snapshot(id, allowedParents);
       if (!current || (await snapshotHash(current)) !== beforeHash) throw conflict();
-      await client.update(id, projected);
+      await client.update(id, body);
+      if (before.attrs.title !== title) await client.rename(id, title);
+      if (current.location.path.split('/').at(-2) !== database.docId) await client.move(id, database.docId);
     } else {
-      await client.create(id, title, projected);
+      await client.create(id, title, body, database.docId);
     }
-
-    const confirmed = await client.snapshot(id);
-    if (
-      !confirmed ||
-      !confirmed.kramdown.includes(proofUrl) ||
-      confirmed.attrs.title !== (before?.attrs.title ?? title)
-    ) {
-      throw new SiyuanError(
-        'siyuan_readback_failed',
-        'The SiYuan write could not be verified. Inspect the document before retrying.',
-      );
+    const confirmed = await client.snapshot(id, [database.docId]);
+    if (!confirmed || confirmed.attrs.title !== title) {
+      throw new SiyuanError('siyuan_readback_failed', 'SiYuan did not confirm the document write.');
     }
     await deps.storage.patchSyncMapping(conversationId, {
       siyuan: { target, id, remoteHash: await snapshotHash(confirmed), contentHash },
     });
+    await databaseWriter.syncRow(database, id, projection);
     return { mode: 'synced', warnings };
   }
 
@@ -232,10 +219,19 @@ export function createSiyuanSyncOrchestrator(
       await client.checkTarget();
       const destination = siyuanDestination(config);
       const target = await siyuanTargetKey(config);
+      const databaseWriter = createSiyuanDatabaseWriter(client, destination);
       for (const conversationId of ids) {
         let result;
         try {
-          const { mode, warnings } = await syncOne(client, target, destination, conversationId, lifecycle);
+          const { mode, warnings } = await syncOne(
+            client,
+            target,
+            destination,
+            config.parentId,
+            databaseWriter,
+            conversationId,
+            lifecycle,
+          );
           result = { ok: true, mode, warnings, error: '' };
         } catch (error) {
           if (error instanceof SiyuanError && error.retryable) retryConversationIds.push(conversationId);

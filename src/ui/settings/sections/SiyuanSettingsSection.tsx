@@ -1,16 +1,35 @@
-import { useId } from 'react';
+import type { KeyboardEvent } from 'react';
 import { t } from '@i18n';
 import { SettingsDocsLink } from '@ui/settings/SettingsDocsLink';
-import { buttonClassName, settingsTextInputClassName } from '@ui/settings/ui';
+import {
+  buttonClassName,
+  dangerButtonClassName,
+  settingsControlWidthClassName,
+  settingsTextInputClassName,
+} from '@ui/settings/ui';
+import { SelectMenu } from '@ui/shared/SelectMenu';
 import { useSiyuanSettings } from '@viewmodels/settings/useSiyuanSettings';
 import { SettingsFormRow } from './SettingsFormRow';
 import { SettingsGroup } from './SettingsGroup';
 import { SettingsSyncSection } from './SettingsSyncSection';
 
-export function SiyuanSettingsSection() {
+export function SiyuanSettingsSection({ logoUrl }: { logoUrl: string }) {
   const vm = useSiyuanSettings();
-  const notebookOptionsId = useId();
-  const canTest = vm.settings?.tokenPresent && !vm.dirty && !vm.busy;
+  const notebookId = vm.settings?.notebookId || '';
+  const notebookOptions = [
+    { value: '', label: t('siyuanNotebookPlaceholder'), disabled: true },
+    ...(notebookId && !vm.notebooks.some(({ id }) => id === notebookId)
+      ? [{ value: notebookId, label: notebookId, disabled: true }]
+      : []),
+    ...vm.notebooks.map(({ id, name }) => ({ value: id, label: name, disabled: false })),
+  ];
+  const saveOnEnter = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.key !== 'Enter') return;
+    event.preventDefault();
+    event.currentTarget.blur();
+  };
+  const status = vm.error || vm.status || (vm.connected ? t('statusConnected') : t('statusNotConnected'));
+
   return (
     <SettingsSyncSection
       provider="siyuan"
@@ -20,69 +39,112 @@ export function SiyuanSettingsSection() {
       onToggleSyncEnabled={vm.toggleSync}
       onToggleAutoSyncEnabled={vm.toggleAutoSync}
     >
-      <SettingsGroup title={t('settingsAuthorization')}>
-        <form
-          onSubmit={(event) => {
-            event.preventDefault();
-            if (vm.dirty && !vm.busy) void vm.save();
-          }}
+      <SettingsGroup title={t('settingsAccount')} ariaLabel={t('providerSiyuan')}>
+        <SettingsFormRow
+          label={
+            <span className="settings-account">
+              <img src={logoUrl} alt="" />
+              <span>
+                {t('providerSiyuan')}
+                <small role="status">{status}</small>
+              </span>
+            </span>
+          }
         >
-          {(
-            [
-              ['baseUrl', t('baseUrl'), 'http://127.0.0.1:6806'],
-              ['token', t('siyuanApiToken'), vm.settings?.tokenPresent ? '••••••••' : ''],
-              ['notebookId', t('siyuanNotebookId'), ''],
-              ['parentId', t('siyuanParentId'), t('siyuanNotebookRoot')],
-            ] as const
-          ).map(([field, label, placeholder]) => (
-            <SettingsFormRow key={field} label={label}>
-              <input
-                value={vm.draft[field]}
-                type={field === 'token' ? 'password' : 'text'}
-                onChange={(event) => vm.change(field, event.target.value)}
-                className={settingsTextInputClassName}
-                placeholder={placeholder}
-                aria-label={label}
-                autoComplete="off"
-                spellCheck={false}
-                disabled={vm.busy}
-                list={field === 'notebookId' ? notebookOptionsId : undefined}
-              />
-            </SettingsFormRow>
-          ))}
-          <datalist id={notebookOptionsId}>
-            {vm.notebooks.map(({ id, name }) => (
-              <option key={id} value={id} label={name} />
-            ))}
-          </datalist>
-          <div className="tw-flex tw-flex-wrap tw-gap-2">
-            <button type="submit" className={buttonClassName} disabled={vm.busy || !vm.dirty}>
-              {t('siyuanSave')}
-            </button>
-            <button type="button" className={buttonClassName} disabled={!canTest} onClick={vm.discover}>
-              {t('siyuanDiscover')}
-            </button>
+          <div className="tw-flex tw-items-center tw-gap-2">
             <button
               type="button"
               className={buttonClassName}
-              disabled={!canTest || !vm.settings?.notebookId}
               onClick={vm.test}
+              disabled={vm.busy || !vm.settings?.tokenPresent}
             >
               {t('test')}
             </button>
             {vm.settings?.tokenPresent ? (
-              <button type="button" className={buttonClassName} disabled={vm.busy || vm.dirty} onClick={vm.disconnect}>
+              <button type="button" className={dangerButtonClassName} onClick={vm.disconnect} disabled={vm.busy}>
                 {t('disconnect')}
               </button>
             ) : null}
           </div>
-        </form>
+        </SettingsFormRow>
         <div className="settings-group-link">
           <SettingsDocsLink path="sync/siyuan" />
         </div>
-        {vm.status ? <p role="status">{vm.status}</p> : null}
       </SettingsGroup>
-      {vm.error && vm.syncEnabled ? <p role="alert">{vm.error}</p> : null}
+
+      <SettingsGroup title={t('settingsAuthorization')}>
+        <SettingsFormRow label={t('baseUrl')}>
+          <input
+            value={vm.draft.baseUrl}
+            onChange={(event) => vm.change('baseUrl', event.target.value)}
+            onBlur={() => void vm.save('baseUrl')}
+            onKeyDown={saveOnEnter}
+            disabled={vm.busy}
+            spellCheck={false}
+            placeholder="http://127.0.0.1:6806"
+            className={settingsTextInputClassName}
+            aria-label={t('baseUrl')}
+          />
+        </SettingsFormRow>
+        <SettingsFormRow label={t('siyuanApiToken')}>
+          <input
+            type="password"
+            value={vm.draft.token}
+            onChange={(event) => vm.change('token', event.target.value)}
+            onBlur={() => void vm.save('token')}
+            onKeyDown={saveOnEnter}
+            disabled={vm.busy}
+            autoComplete="off"
+            placeholder={vm.settings?.tokenPresent ? '••••••••' : ''}
+            className={settingsTextInputClassName}
+            aria-label={t('siyuanApiToken')}
+          />
+        </SettingsFormRow>
+      </SettingsGroup>
+
+      {vm.settings?.tokenPresent ? (
+        <SettingsGroup title={t('settingsDestination')}>
+          <SettingsFormRow label={t('siyuanNotebookId')}>
+            <div className="tw-flex tw-min-w-0 tw-items-center tw-gap-2">
+              <SelectMenu<string>
+                buttonId="siyuanNotebook"
+                className={`${settingsControlWidthClassName} tw-min-w-0`}
+                buttonClassName={`${buttonClassName} tw-w-full`}
+                value={notebookId}
+                options={notebookOptions}
+                disabled={vm.busy || !vm.notebooks.length}
+                ariaLabel={t('siyuanNotebookId')}
+                minWidth={180}
+                maxHeight={360}
+                onChange={vm.selectNotebook}
+              />
+              <button
+                type="button"
+                title={t('refresh')}
+                onClick={vm.discover}
+                disabled={vm.busy}
+                className="webclipper-btn webclipper-btn--icon"
+                aria-label={t('siyuanDiscover')}
+              >
+                ↻
+              </button>
+            </div>
+          </SettingsFormRow>
+          <SettingsFormRow label={t('siyuanParentId')} info={t('siyuanParentIdInfo')}>
+            <input
+              value={vm.draft.parentId}
+              onChange={(event) => vm.change('parentId', event.target.value)}
+              onBlur={() => void vm.save('parentId')}
+              onKeyDown={saveOnEnter}
+              disabled={vm.busy || !notebookId}
+              spellCheck={false}
+              placeholder={t('siyuanNotebookRoot')}
+              className={settingsTextInputClassName}
+              aria-label={t('siyuanParentId')}
+            />
+          </SettingsFormRow>
+        </SettingsGroup>
+      ) : null}
     </SettingsSyncSection>
   );
 }

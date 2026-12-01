@@ -391,7 +391,7 @@ export function SettingsScene(props: SettingsSceneProps) {
         />
       ) : null}
 
-      {activeSection === 'siyuan' ? <SiyuanSettingsSection /> : null}
+      {activeSection === 'siyuan' ? <SiyuanSettingsSection logoUrl={getURL('icons/siyuan.svg' as any)} /> : null}
       {activeSection === 'github' ? (
         <GitHubSettingsSection
           busy={busy}

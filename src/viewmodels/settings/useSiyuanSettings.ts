@@ -12,34 +12,45 @@ import { isSyncProviderEnabled, setSyncProviderEnabled } from '@services/sync/sy
 
 export function useSiyuanSettings() {
   const [settings, setSettings] = useState<SiyuanSettings | null>(null);
-  const [draft, setDraft] = useState({ baseUrl: '', notebookId: '', parentId: '', token: '' });
+  const [draft, setDraft] = useState({ baseUrl: '', parentId: '', token: '' });
   const [notebooks, setNotebooks] = useState<Awaited<ReturnType<typeof listSiyuanNotebooks>>['notebooks']>([]);
   const [syncEnabled, setEnabled] = useState(false);
   const [autoSyncEnabled, setAutoEnabled] = useState(false);
   const [busy, setBusy] = useState(true);
+  const [connected, setConnected] = useState(false);
   const [status, setStatus] = useState('');
   const [error, setError] = useState('');
 
-  const applySettings = ({ tokenPresent, ...config }: SiyuanSettings) => {
-    setSettings({ ...config, tokenPresent });
-    setDraft({ ...config, token: '' });
+  const applySettings = (config: SiyuanSettings) => {
+    setSettings(config);
+    setDraft({ baseUrl: config.baseUrl, parentId: config.parentId, token: '' });
   };
 
   useEffect(() => {
     let active = true;
-    void Promise.all([getSiyuanConfiguration(), isSyncProviderEnabled('siyuan'), isAutoSyncEnabled('siyuan')])
-      .then(([config, enabled, autoEnabled]) => {
+    void (async () => {
+      try {
+        const [config, enabled, autoEnabled] = await Promise.all([
+          getSiyuanConfiguration(),
+          isSyncProviderEnabled('siyuan'),
+          isAutoSyncEnabled('siyuan'),
+        ]);
         if (!active) return;
         applySettings(config);
         setEnabled(enabled);
         setAutoEnabled(autoEnabled);
-      })
-      .catch(() => {
-        if (active) setError(t('siyuanSettingsLoadFailed'));
-      })
-      .finally(() => {
+        if (enabled && config.tokenPresent) {
+          const result = await listSiyuanNotebooks();
+          if (!active) return;
+          setNotebooks(result.notebooks);
+          setConnected(true);
+        }
+      } catch (failure) {
+        if (active) setError(failure instanceof Error ? failure.message : t('siyuanSettingsLoadFailed'));
+      } finally {
         if (active) setBusy(false);
-      });
+      }
+    })();
     return () => {
       active = false;
     };
@@ -58,12 +69,29 @@ export function useSiyuanSettings() {
     }
   }
 
-  const dirty =
-    !!settings &&
-    (!!draft.token.trim() ||
-      draft.baseUrl !== settings.baseUrl ||
-      draft.notebookId !== settings.notebookId ||
-      draft.parentId !== settings.parentId);
+  async function discover() {
+    setConnected(false);
+    const result = await listSiyuanNotebooks();
+    setNotebooks(result.notebooks);
+    setConnected(true);
+    if (!result.notebooks.length) setStatus(t('siyuanNoOpenNotebooks'));
+  }
+
+  function save(field: keyof typeof draft) {
+    if (!settings) return;
+    const value = draft[field].trim();
+    if (field === 'token' ? !value : value === settings[field]) return;
+    return run(async () => {
+      const result = await saveSiyuanConfiguration({ [field]: value });
+      applySettings(result);
+      if (field === 'baseUrl' || field === 'token') {
+        setNotebooks([]);
+        setConnected(false);
+        if (result.tokenPresent) await discover();
+      }
+    });
+  }
+
   return {
     settings,
     draft,
@@ -71,40 +99,42 @@ export function useSiyuanSettings() {
     syncEnabled,
     autoSyncEnabled,
     busy,
+    connected,
     status,
     error,
-    dirty,
     change: (field: keyof typeof draft, value: string) => {
       setDraft((current) => ({ ...current, [field]: value }));
       setStatus('');
     },
-    save: () =>
+    save,
+    selectNotebook: (notebookId: string) =>
       run(async () => {
-        const result = await saveSiyuanConfiguration({ ...draft, token: draft.token.trim() || undefined });
-        if (result.baseUrl !== settings?.baseUrl || draft.token.trim()) setNotebooks([]);
-        applySettings(result);
-        setStatus(t('statusSaved'));
+        if (notebookId === settings?.notebookId) return;
+        applySettings(await saveSiyuanConfiguration({ notebookId, parentId: '' }));
       }),
     disconnect: () =>
       run(async () => {
         applySettings(await saveSiyuanConfiguration({ token: '' }));
         setNotebooks([]);
+        setConnected(false);
       }),
     test: () =>
       run(async () => {
-        await testSiyuanConnection();
+        if (!settings?.notebookId) {
+          await discover();
+          return;
+        }
+        const result = await testSiyuanConnection();
+        setNotebooks(result.notebooks);
+        setConnected(true);
         setStatus(t('siyuanConnectionVerified'));
       }),
-    discover: () =>
-      run(async () => {
-        const result = await listSiyuanNotebooks();
-        setNotebooks(result.notebooks);
-        setStatus(result.notebooks.length ? t('siyuanNotebooksLoaded') : t('siyuanNoOpenNotebooks'));
-      }),
+    discover: () => run(discover),
     toggleSync: (enabled: boolean) =>
       run(async () => {
         await setSyncProviderEnabled('siyuan', enabled);
         setEnabled(enabled);
+        if (enabled && settings?.tokenPresent) await discover();
       }),
     toggleAutoSync: (enabled: boolean) =>
       run(async () => {

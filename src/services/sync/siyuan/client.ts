@@ -60,6 +60,13 @@ export function createSiyuanClient(config: SiyuanConfig, fetcher = fetch) {
     if (!envelope || typeof envelope.code !== 'number') throw invalidResponse();
     if (envelope.code !== 0) {
       if (envelope.data?.reason === 'documentIDConflict') throw conflict();
+      if (envelope.data?.reason === 'indexUnavailable' && envelope.data?.commitState === 'none') {
+        throw new SiyuanError(
+          'siyuan_index_unavailable',
+          'SiYuan is still preparing the notebook. Try again shortly.',
+          true,
+        );
+      }
       throw new SiyuanError(
         'siyuan_api_rejected',
         'The SiYuan kernel rejected the request. Check the target and kernel version.',
@@ -107,11 +114,11 @@ export function createSiyuanClient(config: SiyuanConfig, fetcher = fetch) {
     return notebooks;
   }
 
-  async function snapshot(id: string): Promise<Snapshot | null> {
+  async function snapshot(id: string, allowedParents = [parentId]): Promise<Snapshot | null> {
     const location = await locate(id);
     if (!location) return null;
     const segments = location.path.split('/').filter(Boolean);
-    if (location.notebook !== notebookId || (segments.at(-2) || '') !== parentId) throw conflict();
+    if (location.notebook !== notebookId || !allowedParents.includes(segments.at(-2) || '')) throw conflict();
     const [block, attrs] = await Promise.all([
       post<{ id: string; kramdown: string }>('block/getBlockKramdown', { id }),
       post<Record<string, string>>('attr/getBlockAttrs', { id }),
@@ -132,12 +139,13 @@ export function createSiyuanClient(config: SiyuanConfig, fetcher = fetch) {
     listNotebooks,
     checkTarget,
     snapshot,
-    async create(id: string, title: string, markdown: string) {
+    post,
+    async create(id: string, title: string, markdown: string, documentParent = parentId) {
       const result = await post<{ id: string }>(
         'filetree/createDocByParent',
         {
           notebook: notebookId,
-          parentID: parentId || null,
+          parentID: documentParent || null,
           id,
           title: { format: 'plain', text: title },
           markdown,
@@ -147,8 +155,14 @@ export function createSiyuanClient(config: SiyuanConfig, fetcher = fetch) {
       );
       if (result?.id !== id) throw invalidResponse();
     },
+    async move(id: string, documentParent: string) {
+      await post('filetree/moveDocsByID', { fromIDs: [id], toID: documentParent }, true);
+    },
     async update(id: string, markdown: string) {
       await post('block/updateBlock', { id, dataType: 'markdown', data: markdown, lockType: true }, true);
+    },
+    async rename(id: string, title: string) {
+      await post('filetree/renameDocByID', { id, title }, true);
     },
     async upload(blob: Blob, name: string) {
       const form = new FormData();
