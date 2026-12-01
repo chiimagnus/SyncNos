@@ -11,6 +11,7 @@ const REGISTRY: ReadonlyArray<SyncProviderDefinition> = [
   { id: 'notion', labelKey: 'providerNotion', settingsSectionKey: 'notion' },
   { id: 'feishu', labelKey: 'providerFeishu', settingsSectionKey: 'feishu' },
   { id: 'github', labelKey: 'providerGithub', settingsSectionKey: 'github' },
+  { id: 'siyuan', labelKey: 'providerSiyuan', settingsSectionKey: 'siyuan' },
 ] as const;
 
 export function listSyncProviders(): SyncProviderDefinition[] {

@@ -94,6 +94,8 @@ const EXPECTED_KEYS = [
   'provider.feishu.auto-sync',
   'provider.github.enabled',
   'provider.github.auto-sync',
+  'provider.siyuan.enabled',
+  'provider.siyuan.auto-sync',
   'reader.prefs',
   'reader.tts.ai-api-key',
 ] as const;
@@ -147,10 +149,12 @@ describe('public settings facade', () => {
     expect(snapshot['provider.obsidian.enabled']).toBe(true);
     expect(snapshot['provider.feishu.enabled']).toBe(true);
     expect(snapshot['provider.github.enabled']).toBe(true);
+    expect(snapshot['provider.siyuan.enabled']).toBe(true);
     expect(snapshot['provider.notion.auto-sync']).toBe(false);
     expect(snapshot['provider.obsidian.auto-sync']).toBe(false);
     expect(snapshot['provider.feishu.auto-sync']).toBe(false);
     expect(snapshot['provider.github.auto-sync']).toBe(false);
+    expect(snapshot['provider.siyuan.auto-sync']).toBe(false);
     expect(snapshot['reader.tts.ai-api-key']).toEqual({ present: false });
   });
 

@@ -6,6 +6,7 @@ export const SYNC_JOB_STORAGE_KEYS: Record<SyncProvider, string> = {
   obsidian: 'obsidian_sync_job_v2',
   feishu: 'feishu_sync_job_v2',
   github: 'github_sync_job_v2',
+  siyuan: 'siyuan_sync_job_v2',
 };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -148,7 +149,7 @@ export function normalizeSyncJobSnapshotsFromStorage(
       snapshots[provider] = normalizeSyncJobSnapshot(provider, source[key] ?? null);
       return snapshots;
     },
-    { notion: null, obsidian: null, feishu: null, github: null },
+    { notion: null, obsidian: null, feishu: null, github: null, siyuan: null },
   );
 }
 

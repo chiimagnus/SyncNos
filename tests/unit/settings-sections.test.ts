@@ -8,6 +8,11 @@ import { JSDOM } from 'jsdom';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import { decodeConversationLoc } from '@services/shared/conversation-loc';
 import { conversationJumpLinkClassName } from '@ui/settings/ui';
+import { t } from '@i18n';
+import * as syncRepo from '@services/sync/repo';
+import * as providerGate from '@services/sync/sync-provider-gate';
+import * as autoSyncSettings from '@services/sync/auto-sync/auto-sync-settings';
+import { SiyuanSettingsSection } from '@ui/settings/sections/SiyuanSettingsSection';
 
 const backupNavigationMocks = vi.hoisted(() => ({ open: vi.fn() }));
 vi.mock('@viewmodels/conversations/conversations-context', () => ({
@@ -67,6 +72,7 @@ describe('settings section definitions', () => {
       'feishu',
       'obsidian',
       'github',
+      'siyuan',
       'backup',
       'aboutyou',
       'aboutme',
@@ -106,7 +112,7 @@ describe('settings section definitions', () => {
   it('groups sections into preferences, integrations, data, and about', () => {
     expect(SETTINGS_SECTION_GROUPS.map((group) => group.sections.map((section) => section.key))).toEqual([
       ['general', 'shortcuts', 'cli'],
-      ['notion', 'feishu', 'obsidian', 'github'],
+      ['notion', 'feishu', 'obsidian', 'github', 'siyuan'],
       ['backup', 'aboutyou'],
       ['aboutme'],
     ]);
@@ -123,18 +129,18 @@ describe('settings section definitions', () => {
     const groups = Array.from(document.querySelectorAll('nav .settings-nav-group'));
     expect(groups).toHaveLength(4);
     expect(document.querySelector('.settings-sidebar')?.firstElementChild?.tagName).toBe('NAV');
-    expect(document.querySelectorAll('.settings-sidebar img')).toHaveLength(4);
+    expect(document.querySelectorAll('.settings-sidebar img')).toHaveLength(5);
     expect(document.querySelector('.settings-sidebar__close')).toBeNull();
-    expect(groups.map((group) => group.querySelectorAll('button').length)).toEqual([3, 4, 2, 1]);
+    expect(groups.map((group) => group.querySelectorAll('button').length)).toEqual([3, 5, 2, 1]);
     expect(groups.slice(0, 3).map((group) => group.querySelector('h2')?.textContent)).toEqual([
       'Preferences',
       'Sync services',
       'Data',
     ]);
     expect(document.querySelector('[aria-current="page"]')?.textContent).toBe('General');
-    expect(document.querySelectorAll('nav button svg, nav button img')).toHaveLength(10);
+    expect(document.querySelectorAll('nav button svg, nav button img')).toHaveLength(11);
     const icons = Array.from(document.querySelectorAll<HTMLElement>('.settings-nav-icon'));
-    expect(icons).toHaveLength(10);
+    expect(icons).toHaveLength(11);
     expect(icons.every((icon) => !icon.hasAttribute('style'))).toBe(true);
     expect(icons.filter((icon) => icon.querySelector('svg')).length).toBe(6);
     for (const icon of icons) {
@@ -210,6 +216,44 @@ describe('settings section definitions', () => {
 
     act(() => root.unmount());
     cleanupDom();
+  });
+
+  it('keeps only the connection test in the authenticated SiYuan account row', async () => {
+    setupDom();
+    const root = ReactDOM.createRoot(document.getElementById('root')!);
+    const notebookId = '20261130123456-abcdefg';
+    const notebooks = { notebooks: [{ id: notebookId, name: 'Notebook' }] };
+    const spies = [
+      vi.spyOn(syncRepo, 'getSiyuanConfiguration').mockResolvedValue({
+        baseUrl: 'http://127.0.0.1:6806',
+        tokenPresent: true,
+        notebookId,
+        parentId: '',
+        mode: 'database',
+      }),
+      vi.spyOn(syncRepo, 'searchSiyuanLocations').mockResolvedValue({
+        items: [{ notebookId, parentId: '', label: 'Notebook /' }],
+        selected: { notebookId, parentId: '', label: 'Notebook /' },
+      }),
+      vi.spyOn(providerGate, 'isSyncProviderEnabled').mockResolvedValue(true),
+      vi.spyOn(autoSyncSettings, 'isAutoSyncEnabled').mockResolvedValue(false),
+    ];
+    const testConnection = vi.spyOn(syncRepo, 'testSiyuanConnection').mockResolvedValue(notebooks);
+    try {
+      await act(async () => root.render(createElement(SiyuanSettingsSection, { logoUrl: '/icons/siyuan.svg' })));
+      const account = document.querySelector(`section[aria-label="${t('providerSiyuan')}"]`)!;
+      const buttons = [...account.querySelectorAll('button')];
+      expect(buttons.map((button) => button.textContent?.trim())).toEqual([t('test')]);
+      expect(buttons[0].disabled).toBe(false);
+      expect(document.querySelector('input[type="password"]')).not.toBeNull();
+      await act(async () => buttons[0].click());
+      expect(testConnection).toHaveBeenCalledTimes(1);
+    } finally {
+      act(() => root.unmount());
+      testConnection.mockRestore();
+      spies.forEach((spy) => spy.mockRestore());
+      cleanupDom();
+    }
   });
 
   it('wires GitHub connect, pending Device Flow, and connected repository actions without a token input', () => {

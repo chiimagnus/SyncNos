@@ -5,6 +5,9 @@ import { NOTION_TOKEN_KEY, parseNotionConnectionToken } from '@services/sync/not
 import { FEISHU_OAUTH_TOKEN_KEY, parseFeishuOAuthToken } from '@services/sync/feishu/auth/token-store';
 import { GITHUB_AUTH_STATE_KEY, parseGithubAuthState } from '@services/sync/github/auth/auth-store';
 import { OBSIDIAN_STORAGE_KEYS } from '@services/sync/obsidian/settings-store';
+import { SIYUAN_STORAGE_KEYS } from '@services/sync/siyuan/settings-store';
+import { SIYUAN_AUTO_SYNC_QUEUE_STORAGE_KEY } from '@services/sync/auto-sync/auto-sync-keys';
+import { SYNC_JOB_STORAGE_KEYS } from '@services/sync/sync-job-store';
 import {
   normalizeCanonicalVideoChapters,
   normalizeCanonicalVideoTranscriptCues,
@@ -25,6 +28,7 @@ const STORAGE_BACKUP_SENSITIVE_KEYS_EXACT = new Set<string>([
   FEISHU_OAUTH_TOKEN_KEY,
   'feishu_oauth_client_secret',
   OBSIDIAN_STORAGE_KEYS.apiKey,
+  SIYUAN_STORAGE_KEYS.token,
   GITHUB_AUTH_STATE_KEY,
 ]);
 
@@ -46,6 +50,8 @@ const STORAGE_BACKUP_ALWAYS_DENYLIST_EXACT = new Set<string>([
   // CLI identity/opt-in are local to one browser profile and must never migrate through Backup.
   CLI_INSTANCE_ID_STORAGE_KEY,
   CLI_INTEGRATION_ENABLED_STORAGE_KEY,
+  SIYUAN_AUTO_SYNC_QUEUE_STORAGE_KEY,
+  SYNC_JOB_STORAGE_KEYS.siyuan,
 ]);
 
 type StorageBackupFilterOptions = { includeSensitiveData?: boolean };
@@ -262,6 +268,7 @@ export function filterStorageForBackup(
     if (key === GITHUB_AUTH_STATE_KEY && (value as any)?.state !== 'connected') continue;
     out[key] = key === READER_PREFS_STORAGE_KEY ? sanitizeReaderPrefsForBackup(value, includeSensitiveData) : value;
   }
+  if (out[SIYUAN_STORAGE_KEYS.token] && !out[SIYUAN_STORAGE_KEYS.baseUrl]) delete out[SIYUAN_STORAGE_KEYS.token];
   return canonicalizeInpageDisplayModeStorageRecord(out);
 }
 

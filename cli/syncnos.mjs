@@ -508,15 +508,15 @@ async function requestSelected(selected, method, params = {}) {
   return response.data;
 }
 
-const SYNC_PROVIDERS = new Set(['notion', 'obsidian', 'feishu', 'github']);
-const OPEN_TARGETS = new Set(['source', 'notion', 'obsidian', 'feishu', 'github']);
+const SYNC_PROVIDERS = new Set(['notion', 'obsidian', 'feishu', 'github', 'siyuan']);
+const OPEN_TARGETS = new Set(['source', ...SYNC_PROVIDERS]);
 
 function parseOpenTarget(value) {
   const target = String(value || '')
     .trim()
     .toLowerCase();
   if (!OPEN_TARGETS.has(target)) {
-    throw codedError('usage_error', 'target must be source, notion, obsidian, feishu, or github', EXIT.usage);
+    throw codedError('usage_error', `target must be one of: ${[...OPEN_TARGETS].join(', ')}`, EXIT.usage);
   }
   return target;
 }
@@ -526,7 +526,7 @@ function parseSyncProvider(value, label = 'provider') {
     .trim()
     .toLowerCase();
   if (!SYNC_PROVIDERS.has(provider)) {
-    throw codedError('usage_error', `${label} must be notion, obsidian, feishu, or github`, EXIT.usage);
+    throw codedError('usage_error', `${label} must be one of: ${[...SYNC_PROVIDERS].join(', ')}`, EXIT.usage);
   }
   return provider;
 }
@@ -571,6 +571,7 @@ function providerConfigPatch(provider, keyInput, value) {
       'article-attachment-folder': 'articleAttachmentFolder',
       'video-attachment-folder': 'videoAttachmentFolder',
     },
+    siyuan: { 'base-url': 'baseUrl', 'notebook-id': 'notebookId', 'parent-id': 'parentId', mode: 'mode' },
   };
   const target = maps[provider]?.[key];
   if (!target) throw codedError('usage_error', `Unknown ${provider} config key: ${key}`, EXIT.usage);
@@ -743,7 +744,7 @@ function usage(platform = process.platform) {
     '  comments delete <comment-id>',
     '  mention search [query...] [--limit <n>]',
     '  mention build <conversation-id>',
-    '  open <conversation-id|SyncNos-URL> [--target source|notion|obsidian|feishu|github] [--launch]',
+    `  open <conversation-id|SyncNos-URL> [--target ${[...OPEN_TARGETS].join('|')}] [--launch]`,
     '  link <conversation-id|SyncNos-URL> [--message-key <key>]   Create a clickable SyncNos-local citation',
     '  capabilities',
     '  notion auth status|start|disconnect',
@@ -759,8 +760,10 @@ function usage(platform = process.platform) {
     '  github config get|set <key> <value>',
     '    keys: repository, branch, {chat,article,video}-folder, {chat,article,video}-attachment-folder, group-by-domain (true|false)',
     '  github test|init',
-    '  sync <conversation-id> [...] --to notion|obsidian|feishu|github [--no-wait] [--timeout <seconds>]',
-    '  sync status --provider notion|obsidian|feishu|github',
+    '  siyuan config get | siyuan config set <base-url|notebook-id|parent-id|mode> <value>',
+    '  siyuan notebooks list | siyuan docs search [keyword...] | siyuan test (set the API token in extension settings)',
+    `  sync <conversation-id> [...] --to ${[...SYNC_PROVIDERS].join('|')} [--no-wait] [--timeout <seconds>]`,
+    `  sync status --provider ${[...SYNC_PROVIDERS].join('|')}`,
     '  settings schema',
     '  settings get [public-key]',
     '  settings set <public-key> <value>',
@@ -1370,7 +1373,8 @@ export async function runCli(
       options.command === 'notion' ||
       options.command === 'feishu' ||
       options.command === 'obsidian' ||
-      options.command === 'github'
+      options.command === 'github' ||
+      options.command === 'siyuan'
     ) {
       const provider = options.command;
       assertAllowedOptions(options, new Set(['instance', 'human']));
@@ -1408,6 +1412,17 @@ export async function runCli(
         return EXIT.success;
       }
 
+      if (provider === 'siyuan' && section === 'notebooks' && action === 'list' && options.positionals.length === 2) {
+        writeResult(stdout, envelopeOk(await requestProvider('siyuan.notebooks.list')), options.human);
+        return EXIT.success;
+      }
+
+      if (provider === 'siyuan' && section === 'docs' && action === 'search') {
+        const keyword = options.positionals.slice(2).join(' ').trim();
+        writeResult(stdout, envelopeOk(await requestProvider('siyuan.docs.search', { keyword })), options.human);
+        return EXIT.success;
+      }
+
       if (section === 'config') {
         if (action === 'get' && options.positionals.length === 2) {
           const result = await requestProvider(`${provider}.config.get`);
@@ -1433,8 +1448,12 @@ export async function runCli(
         throw codedError('usage_error', `invalid ${provider} config action`, EXIT.usage);
       }
 
-      if (provider === 'obsidian' && section === 'test' && options.positionals.length === 1) {
-        const result = await requestProvider('obsidian.test');
+      if (
+        (provider === 'obsidian' || provider === 'siyuan') &&
+        section === 'test' &&
+        options.positionals.length === 1
+      ) {
+        const result = await requestProvider(`${provider}.test`);
         writeResult(stdout, envelopeOk(result), options.human);
         return EXIT.success;
       }

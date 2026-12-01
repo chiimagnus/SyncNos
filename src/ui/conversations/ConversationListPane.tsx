@@ -58,6 +58,7 @@ function syncMenuItemLabel(provider: SyncProvider, syncing: boolean) {
     obsidian: { idle: t('obsidianSync'), busy: t('obsidianSyncing') },
     feishu: { idle: t('feishuSync'), busy: t('feishuSyncing') },
     github: { idle: t('githubSync'), busy: t('githubSyncing') },
+    siyuan: { idle: t('siyuanSync'), busy: t('siyuanSyncing') },
   };
   return syncing ? labels[provider].busy : labels[provider].idle;
 }
@@ -67,6 +68,7 @@ const SYNC_MENU_ITEM_IDS: Record<SyncProvider, string> = {
   notion: 'menuSyncToNotion',
   feishu: 'menuSyncToFeishu',
   github: 'menuSyncToGithub',
+  siyuan: 'menuSyncToSiyuan',
 };
 
 type ConversationListPaneProps = {

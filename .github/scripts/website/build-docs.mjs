@@ -16,6 +16,7 @@ const PROJECT_ASSETS = [
   ['public/icons/icon-128.png', 'assets/icon-128.png'],
   ['public/icons/notion.svg', 'assets/notion.svg'],
   ['public/icons/obsidian.svg', 'assets/obsidian.svg'],
+  ['public/icons/siyuan.svg', 'assets/siyuan.svg'],
   ['public/icons/feishu.svg', 'assets/feishu.svg'],
   ['public/icons/github.svg', 'assets/github.svg'],
   ['docs/assets/popup-screenshots.png', 'assets/product/popup-screenshots.png'],

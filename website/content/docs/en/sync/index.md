@@ -1,6 +1,6 @@
 ---
 title: Sync
-description: Sync local content to Notion, Obsidian, Feishu, or GitHub.
+description: Sync local content to Notion, Obsidian, Feishu, GitHub, or SiYuan.
 ---
 
 Sync is optional; SyncNos works without any external service.
@@ -13,6 +13,7 @@ Sync is optional; SyncNos works without any external service.
 | [Obsidian](/docs/en/sync/obsidian/) | Local Markdown notes with configurable folders and domain grouping |
 | [Feishu](/docs/en/sync/feishu/) | Feishu cloud documents |
 | [GitHub](/docs/en/sync/github/) | Markdown repositories with configurable folders and domain grouping |
+| [SiYuan](/docs/en/sync/siyuan/) | Local or self-hosted structured notes |
 
 Select a destination in Settings and turn on the top sync switch to configure its connection and auto-sync.
 Turning it off hides its settings without deleting the connection, configuration, or synced content.

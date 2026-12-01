@@ -33,6 +33,21 @@ function asRecord(value: unknown): SyncMappingRecord {
   return isRecord(value) ? value : {};
 }
 
+export function readSiyuanContinuity(source: unknown) {
+  const { id, target, contentHash } = asRecord(asRecord(source).siyuan);
+  const digest = (value: unknown): value is string => typeof value === 'string' && /^[0-9a-f]{64}$/.test(value);
+  if (typeof id !== 'string' || !/^\d{14}-[a-z0-9]{7}$/.test(id) || !digest(target) || !digest(contentHash)) {
+    return null;
+  }
+  return { id, target, contentHash };
+}
+
+function replaceSiyuanContinuity(target: SyncMappingRecord, source: unknown) {
+  const baseline = readSiyuanContinuity(source);
+  if (baseline) target.siyuan = baseline;
+  else delete target.siyuan;
+}
+
 function safeString(value: unknown): string {
   return String(value == null ? '' : value).trim();
 }
@@ -216,6 +231,7 @@ function syncMappingBusinessRecord(value: unknown): SyncMappingRecord {
   replaceFeishuGroup(next, value);
   replaceGithubGroup(next, value);
   normalizeObsidianRemoteWriteGeneration(next, value);
+  replaceSiyuanContinuity(next, value);
   return next;
 }
 
@@ -254,6 +270,7 @@ export function mergeSyncMappingPatch(existing: unknown, patch: unknown): SyncMa
     for (const field of GITHUB_CONTINUITY_FIELDS) delete next[field];
   }
   Object.assign(next, incoming);
+  replaceSiyuanContinuity(next, { ...base, ...incoming });
   if (hasFeishuPatch) {
     replaceFeishuGroup(next, feishuTargetChanged ? incoming : { ...base, ...incoming });
   }
@@ -328,6 +345,7 @@ export function mergeSyncMappingForIdentityMove(
   else if (legacyGithubRemoteKey && legacyIdentityMatches) replaceGithubGroup(next, previous);
   else replaceGithubGroup(next, {});
   normalizeObsidianRemoteWriteGeneration(next, current, previous);
+  replaceSiyuanContinuity(next, readSiyuanContinuity(current) || !legacyIdentityMatches ? current : previous);
 
   next.source = desiredSource;
   next.conversationKey = desiredConversationKey;
@@ -344,6 +362,7 @@ export function mergeSyncMappingForImport(existing: unknown, incoming: unknown):
 
   // Generic metadata is conservative: keep local values and only fill missing keys from the imported snapshot.
   const next: SyncMappingRecord = { ...imported, ...local };
+  replaceSiyuanContinuity(next, readSiyuanContinuity(local) ? local : imported);
 
   const localNotionPageId = safeString(local.notionPageId);
   const importedNotionPageId = safeString(imported.notionPageId);

@@ -88,6 +88,7 @@ describe('normalizeSyncJobSnapshot', () => {
       obsidian: 'obsidian_sync_job_v2',
       feishu: 'feishu_sync_job_v2',
       github: 'github_sync_job_v2',
+      siyuan: 'siyuan_sync_job_v2',
     });
 
     storageState[SYNC_JOB_STORAGE_KEYS.notion] = runningJob();
@@ -108,6 +109,7 @@ describe('normalizeSyncJobSnapshot', () => {
       obsidian: null,
       feishu: null,
       github: { provider: 'github', status: 'done', id: 'github-terminal' },
+      siyuan: null,
     });
     expect(storageMocks.get).toHaveBeenCalledTimes(1);
     expect(storageMocks.get).toHaveBeenCalledWith(Object.values(SYNC_JOB_STORAGE_KEYS));

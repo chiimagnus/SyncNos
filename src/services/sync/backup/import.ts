@@ -8,6 +8,11 @@ import { saveFeishuOAuthConfig } from '@services/sync/feishu/auth/oauth';
 import { FEISHU_OAUTH_TOKEN_KEY, replaceFeishuOAuthToken } from '@services/sync/feishu/auth/token-store';
 import { NOTION_TOKEN_KEY, replaceNotionConnectionToken } from '@services/sync/notion/auth/token-store';
 import { OBSIDIAN_STORAGE_KEYS, saveObsidianSettings } from '@services/sync/obsidian/settings-store';
+import {
+  readSiyuanBackupSettings,
+  saveSiyuanSettings,
+  SIYUAN_STORAGE_KEYS,
+} from '@services/sync/siyuan/settings-store';
 import { normalizeAttachmentFolder } from '@services/sync/shared/markdown-attachment-path';
 import {
   GITHUB_AUTH_STATE_KEY,
@@ -198,6 +203,8 @@ const FEISHU_PORTABLE_AUTH_CONFIG_KEYS = {
 
 async function applyImportedStorageSettings(filteredSettings: Record<string, unknown>): Promise<void> {
   const directSettings = { ...filteredSettings };
+  const siyuanSettings = readSiyuanBackupSettings(directSettings);
+  for (const key of Object.values(SIYUAN_STORAGE_KEYS)) delete directSettings[key];
   const githubAuthState = Object.prototype.hasOwnProperty.call(directSettings, GITHUB_AUTH_STATE_KEY)
     ? (directSettings[GITHUB_AUTH_STATE_KEY] as GithubAuthState)
     : null;
@@ -251,6 +258,7 @@ async function applyImportedStorageSettings(filteredSettings: Record<string, unk
   if (notionToken) await replaceNotionConnectionToken(notionToken);
   if (feishuToken) await replaceFeishuOAuthToken(feishuToken);
   if (obsidianApiKey != null) await saveObsidianSettings({ apiKey: obsidianApiKey });
+  if (Object.keys(siyuanSettings).length) await saveSiyuanSettings(siyuanSettings);
   if (githubAuthState) await replaceGithubAuthState(githubAuthState);
 }
 
@@ -367,6 +375,7 @@ export async function importBackupZipMerge(
   const filteredSettings = filterStorageForBackup((configDoc as any).storageLocal || {}, {
     includeSensitiveData: includesSensitiveData,
   });
+  readSiyuanBackupSettings(filteredSettings);
   for (const field of ['chatAttachmentFolder', 'articleAttachmentFolder', 'videoAttachmentFolder'] as const) {
     const key = OBSIDIAN_STORAGE_KEYS[field];
     if (Object.prototype.hasOwnProperty.call(filteredSettings, key)) {

@@ -13,6 +13,7 @@ const OPEN_ACTIONS: Record<Exclude<OpenTargetProvider, 'source'>, { id: string; 
   obsidian: { id: 'open-in-obsidian', label: () => t('detailHeaderOpenInObsidian') },
   feishu: { id: 'open-in-feishu', label: () => t('detailHeaderOpenInFeishu') },
   github: { id: 'open-in-github', label: () => t('detailHeaderOpenInGithub') },
+  siyuan: { id: 'open-in-siyuan', label: () => t('detailHeaderOpenInSiyuan') },
 };
 
 function launchPort(port: DetailHeaderActionPort) {
@@ -82,7 +83,7 @@ export async function resolveOpenInDetailHeaderActions({
   if (!conversation) return [];
   const targets = await resolveOpenTargets({
     conversation,
-    targets: ['notion', 'feishu', 'github', 'obsidian'],
+    targets: ['notion', 'feishu', 'github', 'siyuan', 'obsidian'],
   });
   return targets.flatMap((target) => {
     const action = buildAction({ conversation, target, port });

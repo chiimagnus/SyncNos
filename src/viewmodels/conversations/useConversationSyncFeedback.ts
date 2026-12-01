@@ -11,6 +11,9 @@ import {
   getObsidianSyncStatus as defaultGetObsidianSyncStatus,
   syncFeishuConversations as defaultSyncFeishuConversations,
   syncGithubConversations as defaultSyncGithubConversations,
+  clearSiyuanSyncStatus,
+  getSiyuanSyncStatus,
+  syncSiyuanConversations,
   syncNotionConversations as defaultSyncNotionConversations,
   syncObsidianConversations as defaultSyncObsidianConversations,
 } from '@services/sync/repo';
@@ -72,7 +75,7 @@ type ActiveRun = {
   token: number;
 };
 
-const SYNC_PROVIDER_SCAN_ORDER: readonly SyncProvider[] = ['notion', 'obsidian', 'feishu', 'github'];
+const SYNC_PROVIDER_SCAN_ORDER: readonly SyncProvider[] = ['notion', 'obsidian', 'feishu', 'github', 'siyuan'];
 const SYNC_PROVIDER_BY_STORAGE_KEY = new Map<string, SyncProvider>(
   SYNC_PROVIDER_SCAN_ORDER.map((provider) => [SYNC_JOB_STORAGE_KEYS[provider], provider]),
 );
@@ -368,6 +371,8 @@ export function useConversationSyncFeedback(deps: UseConversationSyncFeedbackDep
           return getFeishuSyncStatus;
         case 'github':
           return getGithubSyncStatus;
+        case 'siyuan':
+          return getSiyuanSyncStatus;
         default:
           return assertNever(provider);
       }
@@ -739,6 +744,8 @@ export function useConversationSyncFeedback(deps: UseConversationSyncFeedbackDep
           return clearFeishuSyncStatus;
         case 'github':
           return clearGithubSyncStatus;
+        case 'siyuan':
+          return clearSiyuanSyncStatus;
         default:
           return assertNever(current.provider);
       }
@@ -771,6 +778,8 @@ export function useConversationSyncFeedback(deps: UseConversationSyncFeedbackDep
             return syncFeishuConversations;
           case 'github':
             return syncGithubConversations;
+          case 'siyuan':
+            return syncSiyuanConversations;
           default:
             return assertNever(provider);
         }

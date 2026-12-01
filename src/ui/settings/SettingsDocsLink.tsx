@@ -8,7 +8,8 @@ export type SettingsDocsPath =
   | 'sync/notion'
   | 'sync/feishu'
   | 'sync/obsidian'
-  | 'sync/github';
+  | 'sync/github'
+  | 'sync/siyuan';
 
 export function buildSettingsDocsUrl(path: SettingsDocsPath | undefined, locale: Locale): string {
   const prefix =
