@@ -49,15 +49,14 @@ function readJsonObject(value: unknown): Record<string, unknown> | null {
   }
 }
 
-function requestBodyText(input: RequestInfo | URL, init?: RequestInit): Promise<string> {
-  if (typeof init?.body === 'string') return Promise.resolve(init.body);
-  if (typeof Request === 'function' && input instanceof Request) {
-    return input
-      .clone()
-      .text()
-      .catch(() => '');
+async function requestBodyText(input: RequestInfo | URL, init?: RequestInit): Promise<string> {
+  if (typeof init?.body === 'string') return init.body;
+  if (init?.body != null || !(input instanceof Request)) return '';
+  try {
+    return await input.clone().text();
+  } catch (_error) {
+    return '';
   }
-  return Promise.resolve('');
 }
 
 function buildTemplate(
@@ -67,14 +66,14 @@ function buildTemplate(
   body: Record<string, unknown>,
 ) {
   try {
-    const request = new Request(typeof input === 'string' || input instanceof URL ? url : input, init);
+    const request = input instanceof Request ? input : null;
     return {
       url,
       body,
       init: {
-        method: request.method || 'POST',
-        headers: Array.from(request.headers.entries()),
-        credentials: request.credentials,
+        method: init?.method ?? request?.method ?? 'GET',
+        headers: Array.from(new Headers(init?.headers ?? request?.headers).entries()),
+        credentials: init?.credentials ?? request?.credentials ?? 'same-origin',
       },
     } satisfies RequestTemplate;
   } catch (_error) {
@@ -178,10 +177,9 @@ export default defineContentScript({
       if (!url || !isTranscriptUrl(url)) return originalFetch(input, init);
 
       return (async () => {
-        const bodyTextPromise = requestBodyText(input, init);
-        const responsePromise = originalFetch(input, init);
-        const body = readJsonObject(await bodyTextPromise);
-        const response = await responsePromise;
+        // Observe both promises immediately: a network rejection may precede body cloning/reading.
+        const [bodyText, response] = await Promise.all([requestBodyText(input, init), originalFetch(input, init)]);
+        const body = readJsonObject(bodyText);
         if (!body) return response;
 
         const threadId = normalizeNotionId(body.threadId);

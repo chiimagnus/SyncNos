@@ -145,6 +145,75 @@ describe('Notion AI transcript main-world interceptor', () => {
     expect(calls[1].headers.get('x-private-session-header')).toBe('must-stay-in-main-world');
   });
 
+  it('propagates a native network rejection immediately even while the cloned request body is pending', async () => {
+    installDom('https://app.notion.com/chat?t=0123456789abcdef0123456789abcdef');
+    const failure = new TypeError('Failed to fetch');
+    const fetchStub = vi.fn().mockRejectedValue(failure);
+    vi.stubGlobal('fetch', fetchStub);
+    const config = await loadInterceptor();
+    config.main();
+
+    const request = new Request('https://app.notion.com/api/v3/getThreadTranscript', {
+      method: 'POST',
+      body: '{}',
+    });
+    let resolveBody!: (body: string) => void;
+    const body = new Promise<string>((resolve) => {
+      resolveBody = resolve;
+    });
+    vi.spyOn(request, 'clone').mockReturnValue({ text: () => body } as Request);
+    let rejected: unknown;
+    const settled = fetch(request).catch((error) => {
+      rejected = error;
+    });
+
+    try {
+      await vi.waitFor(() => expect(rejected).toBe(failure));
+      expect(fetchStub).toHaveBeenCalledOnce();
+    } finally {
+      resolveBody('{}');
+      await settled;
+    }
+  });
+
+  it('captures metadata from a consumed Request and reports replay failures without an unhandled rejection', async () => {
+    const threadId = '0123456789abcdef0123456789abcdef';
+    installDom(`https://app.notion.com/chat?t=${threadId}`);
+    const response = new Response('{}');
+    const fetchStub = vi
+      .fn(async (input: RequestInfo | URL) => {
+        if (input instanceof Request) await input.text();
+        return response;
+      })
+      .mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    vi.stubGlobal('fetch', fetchStub);
+    const postSpy = vi.spyOn(window, 'postMessage').mockImplementation(() => undefined);
+    const config = await loadInterceptor();
+    config.main();
+
+    const makeRequest = () =>
+      new Request('https://app.notion.com/api/v3/getThreadTranscript', {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ threadId }),
+      });
+    await expect(fetch(makeRequest())).rejects.toThrow('Failed to fetch');
+    const request = makeRequest();
+    expect(await fetch(request)).toBe(response);
+    expect(request.bodyUsed).toBe(true);
+
+    fetchStub.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    dispatchRequest(threadId, 'full');
+    await vi.waitFor(() => expect(findPosted(postSpy, 'SYNCNOS_NOTIONAI_TRANSCRIPT_RESPONSE')).toHaveLength(1));
+    expect(findPosted(postSpy, 'SYNCNOS_NOTIONAI_TRANSCRIPT_RESPONSE')[0]).toMatchObject({
+      complete: false,
+      pages: [],
+      error: 'Failed to fetch',
+    });
+    expect(fetchStub).toHaveBeenCalledTimes(3);
+  });
+
   it('refuses transcript replay after navigation to another thread', async () => {
     const threadA = '0123456789abcdef0123456789abcdef';
     installDom(`https://app.notion.com/chat?t=${threadA}&wfv=chat`);
