@@ -22,8 +22,7 @@ function stableString(value: unknown): string {
   return typeof value === 'string' ? value.trim() : '';
 }
 
-function requestUrl(input: RequestInfo | URL): string {
-  const raw = typeof input === 'string' || input instanceof URL ? String(input) : input?.url || '';
+function requestUrl(raw: string): string {
   try {
     return new URL(raw, location.href).toString();
   } catch (_error) {
@@ -50,32 +49,26 @@ function readJsonObject(value: unknown): Record<string, unknown> | null {
 }
 
 async function requestBodyText(input: RequestInfo | URL, init?: RequestInit): Promise<string> {
-  if (typeof init?.body === 'string') return init.body;
-  if (init?.body != null || !(input instanceof Request)) return '';
   try {
+    if (typeof init?.body === 'string') return init.body;
+    if (init?.body != null || !(input instanceof Request)) return '';
     return await input.clone().text();
   } catch (_error) {
     return '';
   }
 }
 
-function buildTemplate(
-  input: RequestInfo | URL,
-  init: RequestInit | undefined,
-  url: string,
-  body: Record<string, unknown>,
-) {
+function buildTemplate(input: RequestInfo | URL, init: RequestInit | undefined, url: string) {
   try {
     const request = input instanceof Request ? input : null;
     return {
       url,
-      body,
       init: {
         method: init?.method ?? request?.method ?? 'GET',
         headers: Array.from(new Headers(init?.headers ?? request?.headers).entries()),
         credentials: init?.credentials ?? request?.credentials ?? 'same-origin',
       },
-    } satisfies RequestTemplate;
+    } satisfies Omit<RequestTemplate, 'body'>;
   } catch (_error) {
     return null;
   }
@@ -157,6 +150,9 @@ export default defineContentScript({
 
     const templates = new Map<string, RequestTemplate>();
     const visibleKinds = new Map<string, 'user_message' | 'assistant_message'>();
+    let captureSequence = 0;
+    let lastCapturedSequence = 0;
+    let pendingCapture: Promise<void> | undefined;
 
     const fetchPage = async (template: RequestTemplate, body: Record<string, unknown>) => {
       const response = await originalFetch(template.url, {
@@ -166,33 +162,37 @@ export default defineContentScript({
       });
       if (!response.ok) throw new Error(`notionai_transcript_http_${response.status}`);
       const page = await response.json();
-      if (!page || typeof page !== 'object') throw new Error('notionai_transcript_invalid_response');
+      if (!Array.isArray(page?.patches) || typeof page.has_more_backward !== 'boolean') {
+        throw new Error('notionai_transcript_invalid_response');
+      }
       return page;
     };
 
     globalThis.fetch = function (input: RequestInfo | URL, init?: RequestInit) {
-      const rawUrl = typeof input === 'string' || input instanceof URL ? String(input) : input?.url || '';
+      const rawUrl =
+        typeof input === 'string' || input instanceof URL ? String(input) : input instanceof Request ? input.url : '';
       if (!rawUrl.includes(TRANSCRIPT_PATH)) return originalFetch(input, init);
-      const url = requestUrl(input);
+      const url = requestUrl(rawUrl);
       if (!url || !isTranscriptUrl(url)) return originalFetch(input, init);
 
-      return (async () => {
-        // Observe both promises immediately: a network rejection may precede body cloning/reading.
-        const [bodyText, response] = await Promise.all([requestBodyText(input, init), originalFetch(input, init)]);
-        const body = readJsonObject(bodyText);
-        if (!body) return response;
-
-        const threadId = normalizeNotionId(body.threadId);
-        const template = threadId ? buildTemplate(input, init, url, body) : null;
-        if (threadId && template && currentThreadId() === threadId) {
+      // Observe the outgoing request independently of the page's native fetch promise.
+      // Clone before fetch consumes the body, and snapshot headers before the caller can mutate them.
+      const metadata = buildTemplate(input, init, url);
+      if (metadata) {
+        const sequence = ++captureSequence;
+        pendingCapture = requestBodyText(input, init).then((bodyText) => {
+          const body = readJsonObject(bodyText);
+          const threadId = normalizeNotionId(body?.threadId);
+          if (!body || !threadId || currentThreadId() !== threadId || sequence < lastCapturedSequence) return;
           if (!templates.has(threadId)) {
             templates.clear();
             visibleKinds.clear();
           }
-          templates.set(threadId, template);
-        }
-        return response;
-      })();
+          lastCapturedSequence = sequence;
+          templates.set(threadId, { ...metadata, body });
+        });
+      }
+      return originalFetch(input, init);
     } as typeof fetch;
 
     window.addEventListener('message', (event: MessageEvent) => {
@@ -220,7 +220,12 @@ export default defineContentScript({
       };
 
       void (async () => {
-        const template = templates.get(threadId);
+        let template = templates.get(threadId);
+        if (!template && pendingCapture) {
+          await pendingCapture;
+          if (currentThreadId() !== threadId) return;
+          template = templates.get(threadId);
+        }
         if (!template) {
           finish({ error: 'notionai_transcript_request_template_unavailable' });
           return;
@@ -255,7 +260,7 @@ export default defineContentScript({
 
           finish({
             pages: pages.reverse(),
-            complete: page?.has_more_backward !== true,
+            complete: page.has_more_backward === false,
           });
         } catch (error) {
           finish({ error: error instanceof Error ? error.message : 'notionai_transcript_request_failed' });

@@ -176,6 +176,114 @@ describe('Notion AI transcript main-world interceptor', () => {
     }
   });
 
+  it('returns the native response without waiting for request-body observation and retains replay readiness', async () => {
+    const threadId = '0123456789abcdef0123456789abcdef';
+    installDom(`https://app.notion.com/chat?t=${threadId}`);
+    const nativeResponse = new Response(JSON.stringify({ patches: [], has_more_backward: false }));
+    const nativePromise = Promise.resolve(nativeResponse);
+    const fetchStub = vi
+      .fn()
+      .mockReturnValueOnce(nativePromise)
+      .mockImplementation(async () => {
+        return new Response(JSON.stringify({ patches: [], has_more_backward: false }));
+      });
+    vi.stubGlobal('fetch', fetchStub);
+    const postSpy = vi.spyOn(window, 'postMessage').mockImplementation(() => undefined);
+    const config = await loadInterceptor();
+    config.main();
+
+    const request = new Request('https://app.notion.com/api/v3/getThreadTranscript', {
+      method: 'POST',
+      body: JSON.stringify({ threadId }),
+    });
+    let resolveBody!: (value: string) => void;
+    const pendingBody = new Promise<string>((resolve) => {
+      resolveBody = resolve;
+    });
+    vi.spyOn(request, 'clone').mockReturnValue({ text: () => pendingBody } as Request);
+    const headers = new Headers({ 'content-type': 'application/json', 'x-request-version': 'original' });
+    const result = fetch(request, { headers });
+    headers.set('x-request-version', 'mutated');
+    try {
+      expect(result).toBe(nativePromise);
+      expect(await result).toBe(nativeResponse);
+      dispatchRequest(threadId, 'full');
+      expect(findPosted(postSpy, 'SYNCNOS_NOTIONAI_TRANSCRIPT_RESPONSE')).toHaveLength(0);
+      expect(fetchStub).toHaveBeenCalledOnce();
+    } finally {
+      resolveBody(JSON.stringify({ threadId }));
+      await result;
+    }
+    await vi.waitFor(() => expect(findPosted(postSpy, 'SYNCNOS_NOTIONAI_TRANSCRIPT_RESPONSE')).toHaveLength(1));
+    expect(findPosted(postSpy, 'SYNCNOS_NOTIONAI_TRANSCRIPT_RESPONSE')[0]).toMatchObject({ complete: true });
+    expect(new Headers(fetchStub.mock.calls[1][1].headers).get('x-request-version')).toBe('original');
+  });
+
+  it('does not let an older delayed request overwrite the latest request template', async () => {
+    const threadId = '0123456789abcdef0123456789abcdef';
+    installDom(`https://app.notion.com/chat?t=${threadId}`);
+    const fetchStub = vi.fn<typeof fetch>(
+      async () => new Response(JSON.stringify({ patches: [], has_more_backward: false })),
+    );
+    vi.stubGlobal('fetch', fetchStub);
+    const postSpy = vi.spyOn(window, 'postMessage').mockImplementation(() => undefined);
+    const config = await loadInterceptor();
+    config.main();
+
+    const oldRequest = new Request('https://app.notion.com/api/v3/getThreadTranscript', {
+      method: 'POST',
+      body: JSON.stringify({ threadId, spaceId: 'old' }),
+    });
+    let release!: (value: string) => void;
+    vi.spyOn(oldRequest, 'clone').mockReturnValue({
+      text: () =>
+        new Promise<string>((resolve) => {
+          release = resolve;
+        }),
+    } as Request);
+    await fetch(oldRequest);
+    await fetch(new URL('https://app.notion.com/api/v3/getThreadTranscript'), {
+      method: 'POST',
+      body: JSON.stringify({ threadId, spaceId: 'new' }),
+    });
+    release(JSON.stringify({ threadId, spaceId: 'old' }));
+    await Promise.resolve();
+    await Promise.resolve();
+    dispatchRequest(threadId, 'full');
+    await vi.waitFor(() => expect(findPosted(postSpy, 'SYNCNOS_NOTIONAI_TRANSCRIPT_RESPONSE')).toHaveLength(1));
+    expect(JSON.parse(String(fetchStub.mock.calls[2][1]?.body))).toMatchObject({ spaceId: 'new' });
+  });
+
+  it.each(['missing', 'repeated', 'limit'])(
+    'stops incomplete history pagination at the %s boundary',
+    async (boundary) => {
+      const threadId = '0123456789abcdef0123456789abcdef';
+      installDom(`https://app.notion.com/chat?t=${threadId}`);
+      let pages = 0;
+      const fetchStub = vi.fn(async () => {
+        pages += 1;
+        return new Response(
+          JSON.stringify({
+            patches: [],
+            has_more_backward: true,
+            ...(boundary === 'missing' ? {} : { backward_cursor: boundary === 'repeated' ? 'same' : String(pages) }),
+          }),
+        );
+      });
+      vi.stubGlobal('fetch', fetchStub);
+      const postSpy = vi.spyOn(window, 'postMessage').mockImplementation(() => undefined);
+      const config = await loadInterceptor();
+      config.main();
+      await fetch('/api/v3/getThreadTranscript', { method: 'POST', body: JSON.stringify({ threadId }) });
+      dispatchRequest(threadId, 'full');
+      await vi.waitFor(() => expect(findPosted(postSpy, 'SYNCNOS_NOTIONAI_TRANSCRIPT_RESPONSE')).toHaveLength(1));
+      const result = findPosted(postSpy, 'SYNCNOS_NOTIONAI_TRANSCRIPT_RESPONSE')[0];
+      expect(result.complete).toBe(false);
+      expect(result.pages).toHaveLength(boundary === 'missing' ? 1 : boundary === 'repeated' ? 2 : 200);
+      expect(fetchStub).toHaveBeenCalledTimes(result.pages.length + 1);
+    },
+  );
+
   it('captures metadata from a consumed Request and reports replay failures without an unhandled rejection', async () => {
     const threadId = '0123456789abcdef0123456789abcdef';
     installDom(`https://app.notion.com/chat?t=${threadId}`);
@@ -213,6 +321,34 @@ describe('Notion AI transcript main-world interceptor', () => {
     });
     expect(fetchStub).toHaveBeenCalledTimes(3);
   });
+
+  it.each([{}, [], { patches: [] }, { patches: [], has_more_backward: 'false' }, { has_more_backward: false }])(
+    'does not mark a malformed history page as complete: %j',
+    async (invalidPage) => {
+      const threadId = '0123456789abcdef0123456789abcdef';
+      installDom(`https://app.notion.com/chat?t=${threadId}`);
+      const firstPage = {
+        patches: [{ op: 'put', entity: { id: 'visible', kind: 'user_message', text: [['hello']] } }],
+        has_more_backward: true,
+        backward_cursor: 'older',
+      };
+      const fetchStub = vi
+        .fn()
+        .mockImplementationOnce(async () => new Response('{}'))
+        .mockImplementationOnce(async () => new Response(JSON.stringify(firstPage)))
+        .mockImplementationOnce(async () => new Response(JSON.stringify(invalidPage)));
+      vi.stubGlobal('fetch', fetchStub);
+      const postSpy = vi.spyOn(window, 'postMessage').mockImplementation(() => undefined);
+      const config = await loadInterceptor();
+      config.main();
+      await fetch('/api/v3/getThreadTranscript', { method: 'POST', body: JSON.stringify({ threadId }) });
+      dispatchRequest(threadId, 'full');
+      await vi.waitFor(() => expect(findPosted(postSpy, 'SYNCNOS_NOTIONAI_TRANSCRIPT_RESPONSE')).toHaveLength(1));
+      const result = findPosted(postSpy, 'SYNCNOS_NOTIONAI_TRANSCRIPT_RESPONSE')[0];
+      expect(result.complete).toBe(false);
+      expect(result.error).toBe('notionai_transcript_invalid_response');
+    },
+  );
 
   it('refuses transcript replay after navigation to another thread', async () => {
     const threadA = '0123456789abcdef0123456789abcdef';
