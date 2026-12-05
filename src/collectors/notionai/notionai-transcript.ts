@@ -41,7 +41,6 @@ type TranscriptState = {
 };
 
 type PendingRequest = {
-  mode: 'full' | 'latest';
   threadId: string;
   resolve: (state: TranscriptState | null) => void;
   timer: ReturnType<typeof setTimeout>;
@@ -322,7 +321,6 @@ export function buildNotionAiTranscriptSnapshot(input: {
 
 export function createNotionAiTranscriptBridge(env: Pick<CollectorEnv, 'window'>) {
   const window = env.window;
-  const stateByThread = new Map<string, TranscriptState>();
   const pendingByRequestId = new Map<string, PendingRequest>();
   let requestCounter = 0;
 
@@ -340,12 +338,10 @@ export function createNotionAiTranscriptBridge(env: Pick<CollectorEnv, 'window'>
     const threadId = normalizeNotionId(data.threadId);
     const pages = Array.isArray(data.pages) ? data.pages : [];
     if (!threadId || threadId !== pending.threadId || !pages.length) {
-      pending.resolve(pending.mode === 'full' ? stateByThread.get(pending.threadId) || null : null);
+      pending.resolve(null);
       return;
     }
-    const state = { pages, complete: data.complete === true };
-    if (pending.mode === 'full') stateByThread.set(threadId, state);
-    pending.resolve(state);
+    pending.resolve({ pages, complete: data.complete === true });
   };
 
   window.addEventListener('message', onMessage);
@@ -357,18 +353,14 @@ export function createNotionAiTranscriptBridge(env: Pick<CollectorEnv, 'window'>
     return new Promise((resolve) => {
       const timer = setTimeout(() => {
         pendingByRequestId.delete(requestId);
-        resolve(mode === 'full' ? stateByThread.get(threadId) || null : null);
+        resolve(null);
       }, 15_000);
-      pendingByRequestId.set(requestId, { mode, threadId, resolve, timer });
+      pendingByRequestId.set(requestId, { threadId, resolve, timer });
       window.postMessage({ __syncnos: true, type: NOTION_AI_TRANSCRIPT_REQUEST, requestId, threadId, mode }, '*');
     });
   };
 
   return {
-    get(threadIdValue: unknown): TranscriptState | null {
-      const threadId = normalizeNotionId(threadIdValue);
-      return threadId ? stateByThread.get(threadId) || null : null;
-    },
     requestFull(threadIdValue: unknown): Promise<TranscriptState | null> {
       return request(threadIdValue, 'full');
     },
