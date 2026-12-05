@@ -1,5 +1,5 @@
 import { JSDOM } from 'jsdom';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { createCollectorEnv } from '../../src/collectors/collector-env.ts';
 import { createNotionAiCollectorDef } from '../../src/collectors/notionai/notionai-collector.ts';
@@ -276,17 +276,20 @@ describe('notionai-collector', () => {
     ]);
   });
 
-  it('keeps latest auto transcript responses ephemeral instead of growing the full cache', async () => {
+  it('keeps each transcript response independent and never reuses a stale full response after failure', async () => {
     const dom = setupDom();
     const bridge = createNotionAiTranscriptBridge({ window: dom.window as any });
     const full = transcriptState({ complete: true });
     const latest = transcriptState({ complete: false });
     latest.pages[0].patches = latest.pages[0].patches.filter((patch: any) => patch?.entity?.id === 'assistant-event');
+    let failing = false;
+    let silent = false;
 
     dom.window.addEventListener('message', (event: MessageEvent) => {
       const data: any = event.data;
       if (!data || data.type !== NOTION_AI_TRANSCRIPT_REQUEST) return;
-      const state = data.mode === 'full' ? full : latest;
+      if (silent) return;
+      const state = failing ? { pages: [], complete: false } : data.mode === 'full' ? full : latest;
       dom.window.dispatchEvent(
         new dom.window.MessageEvent('message', {
           source: dom.window,
@@ -307,8 +310,21 @@ describe('notionai-collector', () => {
     expect(fullResult?.pages).toHaveLength(1);
     expect(latestResult?.pages).toHaveLength(1);
     expect(latestResult?.complete).toBe(false);
-    expect(bridge.get(THREAD_ID)).toEqual(fullResult);
-    expect(bridge.get(THREAD_ID)?.pages).not.toEqual([...full.pages, ...latest.pages]);
+    expect(latestResult?.pages).not.toEqual(fullResult?.pages);
+
+    failing = true;
+    expect(await bridge.requestFull(THREAD_ID)).toBeNull();
+
+    silent = true;
+    vi.useFakeTimers();
+    try {
+      const timedOut = bridge.requestFull(THREAD_ID);
+      await vi.advanceTimersByTimeAsync(15_000);
+      expect(await timedOut).toBeNull();
+    } finally {
+      vi.useRealTimers();
+      dom.window.close();
+    }
   });
 
   it('fails closed without a matching manual prepared transcript', async () => {

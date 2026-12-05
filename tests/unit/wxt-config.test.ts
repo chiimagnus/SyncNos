@@ -1,9 +1,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import postcss from 'postcss';
-import type { Plugin } from 'vite';
+import { transformWithEsbuild, type Plugin } from 'vite';
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { ConfigEnv, TargetBrowser } from 'wxt';
 
 import { KEYBOARD_SHORTCUT_COMMAND_ORDER } from '../../src/services/shortcuts/keyboard-shortcut-contract';
@@ -55,6 +55,31 @@ describe('WXT browser-scoped Vite config', () => {
       expect(fs.existsSync(katexAlias!.replacement)).toBe(true);
       expect((katexAlias!.find as RegExp).test('katex/dist/katex.min.css')).toBe(false);
     }
+  });
+
+  it('runs KaTeX as a document-free markup renderer even in quirks-mode content scripts', async () => {
+    const config = await resolveViteConfig('chrome');
+    const plugin = config.plugins?.find((entry) => entry && (entry as Plugin).name === 'katex-markup-only') as Plugin;
+    if (typeof plugin?.transform !== 'function') throw new Error('Missing KaTeX markup transform');
+    const id = path.resolve('node_modules/katex/dist/katex.mjs');
+    const source = fs.readFileSync(id, 'utf8');
+    const result = await plugin.transform.call(null as never, source, id);
+    if (!result || typeof result === 'string') throw new Error('Missing KaTeX markup module');
+    expect(await plugin.transform.call(null as never, source, '/other/module.mjs')).toBeUndefined();
+
+    const { code } = await transformWithEsbuild(result.code, id, { format: 'cjs' });
+    const load = new Function(
+      'document',
+      'console',
+      `const module = { exports: {} }; const exports = module.exports;
+      { ${code} }
+      return module.exports;`,
+    );
+    const warn = vi.fn();
+    const katex = load({ compatMode: 'BackCompat' }, { warn });
+    expect(katex.renderToString('x^2')).toContain('class="katex-html"');
+    expect(katex.renderToString('x^2')).toContain('class="katex-mathml"');
+    expect(warn).not.toHaveBeenCalled();
   });
 
   it('emits all shadow fonts as shared assets instead of embedding font bytes in content-script JavaScript', async () => {

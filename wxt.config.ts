@@ -15,6 +15,22 @@ const viteAlias = {
   '@i18n': path.resolve('src/ui/i18n'),
 };
 
+const katexModulePath = path.resolve('node_modules/katex/dist/katex.mjs');
+
+// SyncNos and markdown-it-texmath use only KaTeX's renderToString API.
+// Compile the engine in its document-free (server-rendering) context, including
+// when WXT inlines it into an IIFE injected into an arbitrary host document.
+function katexMarkupOnly() {
+  return {
+    name: 'katex-markup-only',
+    enforce: 'pre' as const,
+    transform(source: string, id: string) {
+      if (id !== katexModulePath) return;
+      return { code: `const document = undefined;\n${source}`, map: null };
+    },
+  };
+}
+
 function filterKatexWoff2(source: string, id: string): string {
   const css = postcss.parse(source, { from: id });
   css.walkAtRules('font-face', (rule) => {
@@ -191,7 +207,7 @@ export default defineConfig({
   entrypointsDir: 'src/entrypoints',
   webExt: chromeBinary ? { binaries: { chrome: chromeBinary } } : undefined,
   vite: (env) => ({
-    plugins: [katexShadowStyles()],
+    plugins: [katexMarkupOnly(), katexShadowStyles()],
     define: {
       __SYNCNOS_FEISHU_OAUTH_CLIENT_ID__: JSON.stringify(process.env.SYNCNOS_FEISHU_OAUTH_CLIENT_ID ?? ''),
       __SYNCNOS_FEISHU_OAUTH_TOKEN_EXCHANGE_PROXY_URL__: JSON.stringify(
@@ -200,7 +216,7 @@ export default defineConfig({
     },
     resolve: {
       alias: [
-        { find: /^katex$/, replacement: path.resolve('node_modules/katex/dist/katex.mjs') },
+        { find: /^katex$/, replacement: katexModulePath },
         ...Object.entries(viteAlias).map(([find, replacement]) => ({ find, replacement })),
       ],
     },
