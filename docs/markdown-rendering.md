@@ -28,7 +28,8 @@
 检测到公式后才加载共享运行时，按内容与资源映射缓存渲染结果。
 加载失败时保留普通 Markdown 显示并记录 warning，不伪造公式加载成功。
 按需初始化不等于真正拆包：content script 的 IIFE 构建可能把动态导入合入同一个文件，
-需检查产物而非只看 `import()`。
+需检查产物而非只看 `import()`。SyncNos 仅调用 KaTeX 的 `renderToString`，构建时使该引擎不依赖
+宿主 document，避免访问无标准 DOCTYPE 的网页时触发无关的 DOM 渲染初始化警告。
 
 ## 样式生命周期
 
