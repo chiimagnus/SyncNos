@@ -53,20 +53,8 @@ export async function sendMessage<TResponse = unknown>(
     options.timeoutMs == null ? DEFAULT_SEND_MESSAGE_TIMEOUT_MS : Math.max(0, Number(options.timeoutMs) || 0);
   const anyGlobal = globalThis as any;
 
-  // Prefer promise-based `browser.*` when available (WXT/dev polyfill).
-  try {
-    const maybeBrowser = anyGlobal.browser;
-    if (maybeBrowser?.runtime?.sendMessage) {
-      const out = maybeBrowser.runtime.sendMessage(message as any);
-      if (out && typeof out.then === 'function') {
-        return (await withTimeout(out as Promise<TResponse>, timeoutMs, 'runtime.sendMessage')) as TResponse;
-      }
-    }
-  } catch (err) {
-    throw toError(err, 'runtime.sendMessage failed');
-  }
-
-  // Fallback: callback-based `chrome.*` (Chrome stable API surface).
+  // Select one transport before dispatch: falling back after sending could repeat a mutation.
+  // The callback-based chrome API is also exposed by Firefox.
   const maybeChrome = anyGlobal.chrome;
   if (maybeChrome?.runtime?.sendMessage) {
     const p = new Promise<TResponse>((resolve, reject) => {
@@ -81,6 +69,15 @@ export async function sendMessage<TResponse = unknown>(
       }
     });
     return withTimeout(p, timeoutMs, 'runtime.sendMessage');
+  }
+
+  const maybeBrowser = anyGlobal.browser;
+  if (maybeBrowser?.runtime?.sendMessage) {
+    try {
+      return await withTimeout<TResponse>(maybeBrowser.runtime.sendMessage(message), timeoutMs, 'runtime.sendMessage');
+    } catch (err) {
+      throw toError(err, 'runtime.sendMessage failed');
+    }
   }
 
   throw new Error(INVALIDATED_MESSAGE);
