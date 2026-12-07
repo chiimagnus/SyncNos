@@ -75,7 +75,11 @@ function createPort() {
 }
 
 function createHarness(
-  status = { available: true, enabled: true, permissionGranted: true },
+  status: { available: boolean; enabled: boolean; permissionGranted: boolean | null } = {
+    available: true,
+    enabled: true,
+    permissionGranted: true,
+  },
   routerOverride?: { dispatch: ReturnType<typeof vi.fn> },
 ) {
   const fakePort = createPort();
@@ -1265,6 +1269,132 @@ describe('CLI Native Messaging bridge', () => {
       second.controller.stop();
       vi.useRealTimers();
       harness.controller.stop();
+    }
+  });
+
+  it('backs off repeated asynchronous disconnects and resets after a working RPC', async () => {
+    const harness = createHarness();
+    await waitForPosted(harness, 1);
+    vi.useFakeTimers();
+    try {
+      let attempts = 1;
+      for (const delay of [5_000, 10_000, 20_000, 40_000, 60_000, 60_000]) {
+        harness.fakePort.emitDisconnect();
+        await vi.advanceTimersByTimeAsync(delay - 1);
+        expect(harness.connectNativeHost).toHaveBeenCalledTimes(attempts);
+        await vi.advanceTimersByTimeAsync(1);
+        expect(harness.connectNativeHost).toHaveBeenCalledTimes(++attempts);
+      }
+      harness.fakePort.emitMessage({
+        kind: 'rpc-request',
+        protocolVersion: 1,
+        requestId: 'ping',
+        method: 'system.ping',
+      });
+      await vi.advanceTimersByTimeAsync(0);
+      harness.fakePort.emitDisconnect();
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(harness.connectNativeHost).toHaveBeenCalledTimes(attempts + 1);
+    } finally {
+      harness.controller.stop();
+      vi.useRealTimers();
+    }
+  });
+
+  it('uses a browser alarm to reconnect after worker suspension', async () => {
+    const originalChrome = (globalThis as any).chrome;
+    const originalBrowser = (globalThis as any).browser;
+    const listeners = new Set<(alarm: { name: string }) => void>();
+    const create = vi.fn(async () => {});
+    const clear = vi.fn((_name, callback) => callback(true));
+    (globalThis as any).browser = undefined;
+    (globalThis as any).chrome = {
+      runtime: {},
+      alarms: {
+        create,
+        clear,
+        onAlarm: {
+          addListener: (listener: (alarm: { name: string }) => void) => listeners.add(listener),
+          removeListener: (listener: (alarm: { name: string }) => void) => listeners.delete(listener),
+        },
+      },
+    };
+    const harness = createHarness();
+    try {
+      await waitForPosted(harness, 1);
+      harness.fakePort.emitDisconnect();
+      expect(create).toHaveBeenCalledWith('syncnos_native_host_reconnect', { when: expect.any(Number) });
+      expect(harness.connectNativeHost).toHaveBeenCalledTimes(1);
+      listeners.forEach((listener) => listener({ name: 'unrelated' }));
+      expect(harness.connectNativeHost).toHaveBeenCalledTimes(1);
+      listeners.forEach((listener) => listener({ name: 'syncnos_native_host_reconnect' }));
+      await waitForPosted(harness, 2);
+      expect(harness.connectNativeHost).toHaveBeenCalledTimes(2);
+      harness.fakePort.emitMessage({ kind: 'hello-ack', protocolVersion: 1, ok: true });
+      expect(clear).toHaveBeenCalledTimes(1);
+    } finally {
+      harness.controller.stop();
+      (globalThis as any).chrome = originalChrome;
+      (globalThis as any).browser = originalBrowser;
+    }
+    expect(listeners.size).toBe(0);
+  });
+
+  it('does not let a failed old handshake disconnect the replacement port', async () => {
+    const first = createPort();
+    const second = createPort();
+    const firstId = deferred<string>();
+    const connectNativeHost = vi.fn().mockReturnValueOnce(first.port).mockReturnValueOnce(second.port);
+    const getCliInstanceId = vi
+      .fn()
+      .mockImplementationOnce(() => firstId.promise)
+      .mockResolvedValue('replacement');
+    vi.useFakeTimers();
+    const controller = startCliNativeBridge(
+      { dispatch: vi.fn() },
+      {
+        connectNativeHost,
+        readExtensionRuntimeMetadata: () => ({ runtimeId: 'id', extensionVersion: '1', browserFamily: 'chromium' }),
+        readCliIntegrationEnabled: vi.fn(async () => true),
+        readCliIntegrationCapability: vi.fn(async () => ({ available: true, permissionGranted: true })),
+        getCliInstanceId,
+        disableCliIntegrationAfterPermissionRemoval: vi.fn(async () => {}),
+        storageOnChanged: () => () => {},
+        permissionsOnRemoved: () => () => {},
+      },
+    );
+    try {
+      await vi.advanceTimersByTimeAsync(0);
+      expect(getCliInstanceId).toHaveBeenCalledTimes(1);
+      first.emitDisconnect();
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(second.posted[0]).toMatchObject({ kind: 'hello', cliInstanceId: 'replacement' });
+      firstId.reject(new Error('old handshake failed'));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(second.disconnect).not.toHaveBeenCalled();
+      second.emitMessage({ kind: 'rpc-request', protocolVersion: 1, requestId: 'ping', method: 'system.ping' });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(second.posted[1]).toMatchObject({ ok: true, requestId: 'ping' });
+    } finally {
+      controller.stop();
+      vi.useRealTimers();
+    }
+  });
+
+  it('does not disable a durable opt-in after a transient permission read failure', async () => {
+    const status = { available: true, enabled: true, permissionGranted: null as boolean | null };
+    vi.useFakeTimers();
+    const harness = createHarness(status);
+    try {
+      await vi.advanceTimersByTimeAsync(0);
+      expect(harness.disableAfterPermissionRemoval).not.toHaveBeenCalled();
+      expect(harness.connectNativeHost).not.toHaveBeenCalled();
+      status.permissionGranted = true;
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(harness.connectNativeHost).toHaveBeenCalledTimes(1);
+    } finally {
+      harness.controller.stop();
+      vi.useRealTimers();
     }
   });
 

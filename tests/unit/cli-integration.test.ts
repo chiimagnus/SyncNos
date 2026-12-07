@@ -117,6 +117,15 @@ describe('CLI integration preference', () => {
     expect(chrome.requestCalled()).toBe(false);
   });
 
+  it('distinguishes a failed permission read from permission denial', async () => {
+    const chrome = installChrome({ permissionGranted: true });
+    chrome.contains.mockImplementationOnce(() => {
+      throw new Error('permission query unavailable');
+    });
+    await expect(readCliIntegrationCapability()).resolves.toEqual({ available: true, permissionGranted: null });
+    await expect(readCliIntegrationCapability()).resolves.toEqual({ available: true, permissionGranted: true });
+  });
+
   it('reads the durable opt-in without probing nativeMessaging permission', async () => {
     const chrome = installChrome({ permissionGranted: true });
     chrome.store[CLI_INTEGRATION_ENABLED_STORAGE_KEY] = false;

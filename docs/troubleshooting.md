@@ -43,6 +43,10 @@
 - content → background：receiver 必须早于异步初始化注册。
 - background → content：content receiver 先注册，需要 locale 的 handler 自己等待 readiness。
 - 导航窗口期的 missing receiver 与已建立 port 的关闭是不同故障。
+- Runtime API 在发送前选定唯一通道；写请求超时不自动重放。
+- 列表首次读取与后续筛选读取分别受 generation 约束；旧请求失效不能阻塞最新读取的完成。
+- CLI Native Host 不可达时，检查实际浏览器注册路径与扩展 ID。连接失败由浏览器 alarm
+  唤醒并退避重连；旧 Port 的异步失败不得断开新 Port，权限读取失败不等于权限已撤销。
 - Extension reload / update 后，后台会主动向现有 HTTP(S) 标签页注入当前 content bundle；
   missing receiver 重试只是兜底，不应作为唯一恢复入口。
 - 页面内长期 UI 与 listener 必须归属同一个 content-script lifecycle：新 generation 先通知旧
