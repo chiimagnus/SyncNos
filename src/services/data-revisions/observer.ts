@@ -200,9 +200,8 @@ export function createDataRevisionObserver(deps: DataRevisionObserverDeps = {}) 
 
   const stopEpoch = (epoch: ObserverEpoch) => {
     if (!isActiveEpoch(epoch)) return;
+    settleReadiness(epoch, false);
     activeEpoch = null;
-    if (epoch.readinessTimer != null) clearTimer(epoch.readinessTimer);
-    epoch.readinessTimer = null;
     clearSafetyReconcile(epoch);
     clearRetryReconcile(epoch);
     epoch.retryScopes.clear();
