@@ -84,6 +84,19 @@ afterEach(() => {
 });
 
 describe('data revision observer', () => {
+  it('settles a pending readiness promise when its last subscriber leaves', async () => {
+    const pending = deferred<ReturnType<typeof snapshot>>();
+    const { observer } = createObserver(vi.fn(() => pending.promise));
+    const listener = vi.fn();
+    const stop = observer.subscribe(listener);
+    const readiness = observer.whenReady();
+    stop();
+    await expect(readiness).resolves.toEqual({ baselineAvailable: false });
+    pending.resolve(snapshot({ conversations: 1 }));
+    await flushMicrotasks();
+    expect(listener).not.toHaveBeenCalled();
+  });
+
   it('shares one baseline across subscribers and reports only changed scopes', async () => {
     const readSnapshot = vi
       .fn()

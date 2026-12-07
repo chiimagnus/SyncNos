@@ -301,9 +301,7 @@ export function ConversationsProvider({
   const didBootstrapRef = useRef(false);
   const [revisionReadinessSettled, setRevisionReadinessSettled] = useState(false);
   const revisionReadinessSettledRef = useRef(false);
-  const initialListStartedRef = useRef(false);
   const initialListSettledRef = useRef(false);
-  const pendingListRefreshRef = useRef(false);
   const pendingRevisionScopesRef = useRef(new Set<DataRevisionScope>());
   const providerGenerationRef = useRef(0);
   const revisionBatchInFlightRef = useRef(false);
@@ -898,7 +896,7 @@ export function ConversationsProvider({
       if (!revisionReadinessSettledRef.current || !initialListSettledRef.current || revisionBatchInFlightRef.current) {
         return;
       }
-      if (!pendingListRefreshRef.current && !pendingRevisionScopesRef.current.size) return;
+      if (!pendingRevisionScopesRef.current.size) return;
 
       revisionBatchInFlightRef.current = true;
       void (async () => {
@@ -906,12 +904,10 @@ export function ConversationsProvider({
         let headerBlockedByDataFailure = false;
         const headerRetryScopes = new Set<DataRevisionScope>();
 
-        while (!disposed && providerGenerationRef.current === generation) {
+        while (!disposed && providerGenerationRef.current === generation && initialListSettledRef.current) {
           const batchScopes = new Set(pendingRevisionScopesRef.current);
-          const forceListRefresh = pendingListRefreshRef.current;
           pendingRevisionScopesRef.current.clear();
-          pendingListRefreshRef.current = false;
-          if (!batchScopes.size && !forceListRefresh) break;
+          if (!batchScopes.size) break;
 
           const conversationScopeChanged = batchScopes.has('conversations');
           const commentsChanged = batchScopes.has('article_comments');
@@ -931,7 +927,7 @@ export function ConversationsProvider({
 
           let expectedListSeq: number | null = null;
           let listRead: Promise<void> = Promise.resolve();
-          if (conversationScopeChanged || commentsChanged || forceListRefresh) {
+          if (conversationScopeChanged || commentsChanged) {
             expectedListSeq = listRequestSeqRef.current + 1;
             const listRetryScopes = LIST_REVISION_SCOPES.filter((scope) => batchScopes.has(scope));
             listRead = listRetryScopes.length ? refreshListRef.current(listRetryScopes) : refreshListRef.current();
@@ -1067,17 +1063,7 @@ export function ConversationsProvider({
 
   useEffect(() => {
     if (!bootstrapped) return;
-    if (initialListStartedRef.current) {
-      if (!initialListSettledRef.current) {
-        listRequestSeqRef.current += 1;
-        pendingListRefreshRef.current = true;
-        return;
-      }
-      void refreshList();
-      return;
-    }
-
-    initialListStartedRef.current = true;
+    initialListSettledRef.current = false;
     let cancelled = false;
     void refreshList().finally(() => {
       if (cancelled) return;

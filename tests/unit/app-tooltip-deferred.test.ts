@@ -34,6 +34,7 @@ function setupDom() {
 }
 
 function cleanupDom() {
+  globalThis.window?.close();
   delete (globalThis as any).window;
   delete (globalThis as any).document;
   delete (globalThis as any).navigator;
@@ -61,7 +62,7 @@ afterEach(async () => {
 });
 
 describe('AppTooltip deferred implementation', () => {
-  it('keeps tooltipAttrs lightweight and preserves the anchor contract without loading the implementation', () => {
+  it('keeps tooltip attributes lightweight, then loads the implementation once when the host mounts', async () => {
     expect(mocks.implementationLoads).not.toHaveBeenCalled();
     expect(tooltipAttrs('  Open settings  ', 'right')).toEqual({
       'data-tooltip-id': 'webclipper-tooltip',
@@ -84,21 +85,22 @@ describe('AppTooltip deferred implementation', () => {
     });
     expect(tooltipAttrsWithShortcut('', '')).toEqual({});
     expect(mocks.implementationLoads).not.toHaveBeenCalled();
-  });
 
-  it('loads the heavy implementation once after the host passive effect', async () => {
     setupDom();
     activeRoot = ReactDOM.createRoot(document.getElementById('root')!);
 
     await act(async () => {
       activeRoot!.render(createElement(AppTooltipHost));
       await flushImmediate();
-      await import('../../src/ui/shared/AppTooltipImpl');
-      await flushImmediate();
     });
 
+    await vi.waitFor(async () => {
+      await act(async () => {
+        await flushImmediate();
+      });
+      expect(document.querySelector('[data-tooltip-implementation="webclipper-tooltip"]')).toBeTruthy();
+    });
     expect(mocks.implementationLoads).toHaveBeenCalledTimes(1);
-    expect(document.querySelector('[data-tooltip-implementation="webclipper-tooltip"]')).toBeTruthy();
 
     await act(async () => {
       activeRoot!.render(createElement(AppTooltipHost));

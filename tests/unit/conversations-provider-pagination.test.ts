@@ -309,6 +309,36 @@ describe('ConversationsProvider pagination state', () => {
     expect(latestState.listError).toBeNull();
   });
 
+  it('starts the new filter read even while the first bootstrap is pending', async () => {
+    const initial = deferred<any>();
+    const filtered = deferred<any>();
+    getConversationListBootstrap.mockImplementation((query: any) =>
+      query.sourceKey === 'web' ? filtered.promise : initial.promise,
+    );
+    await renderProvider();
+    expect(latestState.loadingInitialList).toBe(true);
+
+    await act(async () => {
+      latestState.setListSourceFilterKeyPersistent('web');
+      await flushMicrotasks();
+    });
+    expect(getConversationListBootstrap.mock.calls.map(([query]) => query.sourceKey)).toEqual(['all', 'web']);
+
+    await act(async () => {
+      filtered.resolve(makePage([makeConversation(2, 'web', 'web-2')]));
+      await flushMicrotasks();
+    });
+    expect(latestState.loadingInitialList).toBe(false);
+    expect(latestState.items.map((item: any) => item.id)).toEqual([2]);
+
+    await act(async () => {
+      initial.resolve(makePage([makeConversation(1, 'chatgpt', 'conv-1')]));
+      await flushMicrotasks();
+    });
+    expect(latestState.loadingInitialList).toBe(false);
+    expect(latestState.items.map((item: any) => item.id)).toEqual([2]);
+  });
+
   it('drops stale bootstrap responses during fast filter switching', async () => {
     const allReq = deferred<any>();
     const webReq = deferred<any>();
