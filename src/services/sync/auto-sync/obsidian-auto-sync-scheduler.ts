@@ -7,7 +7,7 @@ import {
   OBSIDIAN_AUTO_SYNC_DEBOUNCE_ALARM_NAME,
   OBSIDIAN_AUTO_SYNC_DEBOUNCE_MS,
   OBSIDIAN_AUTO_SYNC_ENABLED_STORAGE_KEY,
-  OBSIDIAN_AUTO_SYNC_QUEUE_MAX_ITEMS,
+  OBSIDIAN_AUTO_SYNC_MAX_BATCH_SIZE,
   OBSIDIAN_AUTO_SYNC_QUEUE_STORAGE_KEY,
 } from '@services/sync/auto-sync/auto-sync-keys';
 import {
@@ -41,7 +41,7 @@ export function createObsidianAutoSyncScheduler(
     enabledStorageKey: OBSIDIAN_AUTO_SYNC_ENABLED_STORAGE_KEY,
     alarmName: OBSIDIAN_AUTO_SYNC_DEBOUNCE_ALARM_NAME,
     debounceMs: OBSIDIAN_AUTO_SYNC_DEBOUNCE_MS,
-    maxItems: OBSIDIAN_AUTO_SYNC_QUEUE_MAX_ITEMS,
+    maxBatchSize: OBSIDIAN_AUTO_SYNC_MAX_BATCH_SIZE,
     infra,
     getInstanceId: deps.getInstanceId,
     isProviderEnabled: () => isSyncProviderEnabled('obsidian'),

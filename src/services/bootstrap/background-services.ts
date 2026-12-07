@@ -160,7 +160,7 @@ export function createBackgroundServices(deps: { getInstanceId: () => string }):
     enabledStorageKey: SIYUAN_AUTO_SYNC_ENABLED_STORAGE_KEY,
     alarmName: SIYUAN_AUTO_SYNC_DEBOUNCE_ALARM_NAME,
     debounceMs: 60_000,
-    maxItems: 200,
+    maxBatchSize: 200,
     infra: {
       now: Date.now,
       storage: { get: storageGet, set: storageSet },

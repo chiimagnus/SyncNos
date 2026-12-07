@@ -745,7 +745,7 @@ describe('GitHub Markdown production-chain integration', () => {
         },
         alarms: {
           isAvailable: () => true,
-          create: () => true,
+          create: async () => true,
           clear: async () => true,
         },
       },

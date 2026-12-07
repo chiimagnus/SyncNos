@@ -15,7 +15,7 @@ import {
 export const AI_CHAT_IMAGE_BACKFILL_QUEUE_STORAGE_KEY = 'ai_chat_image_backfill_queue_v1';
 export const AI_CHAT_IMAGE_BACKFILL_ALARM_NAME = 'syncnos_ai_chat_image_backfill';
 const AI_CHAT_IMAGE_CACHE_ENABLED_STORAGE_KEY = 'ai_chat_cache_images_enabled';
-const AI_CHAT_IMAGE_BACKFILL_QUEUE_MAX_ITEMS = 200;
+const AI_CHAT_IMAGE_BACKFILL_MAX_BATCH_SIZE = 200;
 const AI_CHAT_IMAGE_BACKFILL_RETRY_DELAY_MS = 60_000;
 
 export type ImageBackfillScheduler = AutoSyncScheduler & {
@@ -40,12 +40,13 @@ export function createImageBackfillScheduler(
   };
 
   const pendingKeysByConversation = new Map<number, Set<string>>();
+  let enqueueTail: Promise<void> = Promise.resolve();
   const scheduler = createAutoSyncSchedulerCore({
     queueStorageKey: AI_CHAT_IMAGE_BACKFILL_QUEUE_STORAGE_KEY,
     enabledStorageKey: AI_CHAT_IMAGE_CACHE_ENABLED_STORAGE_KEY,
     alarmName: AI_CHAT_IMAGE_BACKFILL_ALARM_NAME,
     debounceMs: 0,
-    maxItems: AI_CHAT_IMAGE_BACKFILL_QUEUE_MAX_ITEMS,
+    maxBatchSize: AI_CHAT_IMAGE_BACKFILL_MAX_BATCH_SIZE,
     infra,
     getInstanceId: () => 'image-backfill',
     isProviderEnabled: async () => true,
@@ -62,9 +63,8 @@ export function createImageBackfillScheduler(
           });
           if (result.warningFlags.includes('chatgpt_images_cache_incomplete')) {
             retryConversationIds.push(conversationId);
-          } else if (messageKeys) {
-            for (const key of messageKeys) pending?.delete(key);
-            if (!pending?.size) pendingKeysByConversation.delete(conversationId);
+          } else if (pendingKeysByConversation.get(conversationId) === pending) {
+            pendingKeysByConversation.delete(conversationId);
           }
           if (Number(result.updatedMessages) > 0) {
             await deps.onConversationChanged(conversationId, AUTO_SYNC_CONVERSATION_CHANGED_REASONS.backfillImages);
@@ -76,28 +76,43 @@ export function createImageBackfillScheduler(
       return { retryConversationIds, retryDelayMs: AI_CHAT_IMAGE_BACKFILL_RETRY_DELAY_MS };
     },
   });
-  return {
-    enqueue: async (conversationId, reason) => {
-      pendingKeysByConversation.delete(conversationId);
-      await scheduler.enqueue(conversationId, reason);
-    },
-    flush: scheduler.flush,
-    enqueueWithKeys: async (conversationId, messageKeys) => {
-      if (!Number.isSafeInteger(conversationId) || conversationId <= 0) return;
-      const keys = messageKeys.map((key) => String(key || '').trim()).filter(Boolean);
-      if (!keys.length) return scheduler.enqueue(conversationId, 'chat_image');
-      if (!pendingKeysByConversation.has(conversationId)) {
-        const persisted = await infra.storage.get([AI_CHAT_IMAGE_BACKFILL_QUEUE_STORAGE_KEY]);
-        const queue = normalizeAutoSyncQueue(persisted[AI_CHAT_IMAGE_BACKFILL_QUEUE_STORAGE_KEY]);
-        if (Object.hasOwn(queue, String(conversationId))) {
-          // An existing full or pre-restart job may contain older uncached images.
-          return scheduler.enqueue(conversationId, 'chat_image');
-        }
+  const enqueue = (conversationId: number, reason: string, messageKeys: string[] = []) => {
+    if (!Number.isSafeInteger(conversationId) || conversationId <= 0) return Promise.resolve();
+    const keys = messageKeys.map((key) => String(key || '').trim()).filter(Boolean);
+    // Serialize hint ownership with the durable enqueue. Missing hints always
+    // mean full recovery; a later scoped event must never narrow a full job.
+    const run = enqueueTail.then(async () => {
+      const persisted = await infra.storage.get([
+        AI_CHAT_IMAGE_CACHE_ENABLED_STORAGE_KEY,
+        AI_CHAT_IMAGE_BACKFILL_QUEUE_STORAGE_KEY,
+      ]);
+      if (persisted[AI_CHAT_IMAGE_CACHE_ENABLED_STORAGE_KEY] !== true) {
+        pendingKeysByConversation.delete(conversationId);
+        return;
       }
-      const pending = pendingKeysByConversation.get(conversationId) || new Set<string>();
-      for (const key of keys) pending.add(key);
-      pendingKeysByConversation.set(conversationId, pending);
-      await scheduler.enqueue(conversationId, 'chat_image');
-    },
+      const queue = normalizeAutoSyncQueue(persisted[AI_CHAT_IMAGE_BACKFILL_QUEUE_STORAGE_KEY]);
+      const pending = pendingKeysByConversation.get(conversationId);
+      if (!keys.length || (!pending && Object.hasOwn(queue, String(conversationId)))) {
+        pendingKeysByConversation.delete(conversationId);
+      } else {
+        // Replace rather than mutate the hint: completion of an older run
+        // cannot consume keys enqueued during that run, including equal keys.
+        pendingKeysByConversation.set(conversationId, new Set([...(pending || []), ...keys]));
+      }
+      try {
+        await scheduler.enqueue(conversationId, reason);
+      } catch (error) {
+        pendingKeysByConversation.delete(conversationId);
+        throw error;
+      }
+    });
+    enqueueTail = run.catch(() => {});
+    return run;
+  };
+
+  return {
+    enqueue: (conversationId, reason) => enqueue(conversationId, reason),
+    flush: scheduler.flush,
+    enqueueWithKeys: (conversationId, messageKeys) => enqueue(conversationId, 'chat_image', messageKeys),
   };
 }

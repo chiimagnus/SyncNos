@@ -8,7 +8,7 @@ export type AutoSyncSchedulerInfra = {
   };
   alarms: {
     isAvailable: () => boolean;
-    create: (name: string, info: { when: number }) => boolean;
+    create: (name: string, info: { when: number; periodInMinutes?: number }) => Promise<boolean>;
     clear: (name: string) => Promise<boolean>;
   };
 };
@@ -35,17 +35,6 @@ export function normalizeAutoSyncQueue(value: unknown): QueueMap {
   return out;
 }
 
-function trimQueue(queue: QueueMap, maxItems: number): QueueMap {
-  const entries = Object.entries(queue);
-  const max = Number.isFinite(Number(maxItems)) ? Math.max(1, Math.floor(Number(maxItems))) : 200;
-  if (entries.length <= max) return queue;
-  entries.sort((a, b) => a[1] - b[1]);
-  const kept = entries.slice(0, max);
-  const out: QueueMap = {};
-  for (const [id, dueAt] of kept) out[id] = dueAt;
-  return out;
-}
-
 function pickEarliestDueAt(queue: QueueMap): number | null {
   let earliest: number | null = null;
   for (const dueAt of Object.values(queue)) {
@@ -65,7 +54,7 @@ export function createAutoSyncSchedulerCore(config: {
   enabledStorageKey: string;
   alarmName: string;
   debounceMs: number;
-  maxItems: number;
+  maxBatchSize: number;
   infra: AutoSyncSchedulerInfra;
   getInstanceId: () => string;
   isProviderEnabled: () => Promise<boolean>;
@@ -78,7 +67,7 @@ export function createAutoSyncSchedulerCore(config: {
     enabledStorageKey,
     alarmName,
     debounceMs,
-    maxItems,
+    maxBatchSize,
     infra,
     getInstanceId,
     isProviderEnabled,
@@ -103,34 +92,38 @@ export function createAutoSyncSchedulerCore(config: {
       return;
     }
     if (!infra.alarms.isAvailable()) return;
-    infra.alarms.create(alarmName, { when: earliestDueAt });
+    await infra.alarms.create(alarmName, { when: earliestDueAt });
+  };
+
+  // Serialize durable queue transitions, not remote sync work.
+  let queueTail: Promise<unknown> = Promise.resolve();
+  let activeDue: QueueMap = {};
+  const mutateQueue = <T>(task: () => Promise<T>): Promise<T> => {
+    const run = queueTail.then(task);
+    queueTail = run.catch(() => {});
+    return run;
   };
 
   const enqueue = async (conversationId: number, _reason: string) => {
     const id = normalizeSyncConversationId(conversationId);
     if (id == null) return;
 
-    const local = await infra.storage.get([enabledStorageKey]).catch(() => ({}) as any);
-    const autoSyncEnabled = (local as any)?.[enabledStorageKey] === true;
-    if (!autoSyncEnabled) return;
+    const local = await infra.storage.get([enabledStorageKey]);
+    if (local[enabledStorageKey] !== true || !(await isProviderEnabled())) return;
 
-    const providerEnabled = await isProviderEnabled().catch(() => false);
-    if (!providerEnabled) return;
-
-    const now = infra.now();
-    const nextDueAt = now + debounceMs;
-
-    const queue = await readQueue();
-    const key = String(id);
-    const prevDueAt = Number(queue[key]);
-    if (Number.isFinite(prevDueAt) && prevDueAt >= nextDueAt) {
-      await scheduleNextAlarm(queue);
-      return;
-    }
-
-    const nextQueue = trimQueue({ ...queue, [key]: nextDueAt }, maxItems);
-    await writeQueue(nextQueue);
-    await scheduleNextAlarm(nextQueue);
+    await mutateQueue(async () => {
+      const queue = await readQueue();
+      const key = String(id);
+      const prevDueAt = queue[key];
+      // A new event must not share the identity of an in-flight event.
+      const nextDueAt = Math.max(
+        infra.now() + debounceMs,
+        prevDueAt != null && prevDueAt === activeDue[key] ? prevDueAt + 1 : 0,
+      );
+      const nextQueue = prevDueAt != null && prevDueAt >= nextDueAt ? queue : { ...queue, [key]: nextDueAt };
+      if (nextQueue !== queue) await writeQueue(nextQueue);
+      if (!Object.keys(activeDue).length) await scheduleNextAlarm(nextQueue);
+    });
 
     // Best-effort fallback when `alarms` API is unavailable: we cannot wake the
     // background to flush at `dueAt`, so we opportunistically flush any due
@@ -145,70 +138,77 @@ export function createAutoSyncSchedulerCore(config: {
   const flushOnce = async () => {
     const now = infra.now();
     const instanceId = getInstanceId();
-    const queue = await readQueue();
+    await mutateQueue(async () => {
+      const queue = await readQueue();
+      activeDue = Object.fromEntries(
+        Object.entries(queue)
+          .filter(([, dueAt]) => dueAt <= now)
+          .sort(([, a], [, b]) => a - b)
+          .slice(0, maxBatchSize),
+      );
+      if (!Object.keys(activeDue).length) {
+        await scheduleNextAlarm(queue);
+      } else if (infra.alarms.isAvailable()) {
+        // Keep a wake-up armed until this batch is durably acknowledged. A
+        // one-shot alarm is consumed before a worker can finish remote I/O.
+        await infra.alarms.create(alarmName, { when: infra.now() + 60_000, periodInMinutes: 1 });
+      }
+    });
+    const dueConversationIds = normalizeSyncConversationIds(Object.keys(activeDue));
+    if (!dueConversationIds.length) return;
 
-    const dueKeys = Object.keys(queue).filter((key) => Number(queue[key]) <= now);
-    const dueConversationIds = normalizeSyncConversationIds(dueKeys);
-    if (!dueConversationIds.length) {
+    const local = await infra.storage.get([enabledStorageKey]);
+    const enabled = local[enabledStorageKey] === true && (await isProviderEnabled());
+    const retries: QueueMap = {};
+    if (enabled) {
+      try {
+        const outcome = await syncConversations(dueConversationIds, instanceId);
+        for (const conversationId of outcome?.retryConversationIds || []) {
+          retries[String(conversationId)] = infra.now() + outcome!.retryDelayMs;
+        }
+      } catch (error) {
+        const alreadyRunning = isAlreadyRunningError(error);
+        const retryDelayMs = alreadyRunning ? debounceMs : Number(getFailureRetryDelayMs?.(error));
+        if (alreadyRunning || (Number.isFinite(retryDelayMs) && retryDelayMs > 0)) {
+          for (const id of dueConversationIds) retries[String(id)] = infra.now() + Math.floor(retryDelayMs);
+        }
+      }
+    }
+
+    // Acknowledgement can consume only the exact events this run captured.
+    // Keep newer events and unrelated conversations intact.
+    await mutateQueue(async () => {
+      const queue = await readQueue();
+      for (const [key, dueAt] of Object.entries(activeDue)) {
+        if (queue[key] !== dueAt) continue;
+        if (key in retries) queue[key] = retries[key];
+        else delete queue[key];
+      }
+      await writeQueue(queue);
+      activeDue = {};
       await scheduleNextAlarm(queue);
-      return;
-    }
-
-    const local = await infra.storage.get([enabledStorageKey]).catch(() => ({}) as any);
-    const autoSyncEnabled = (local as any)?.[enabledStorageKey] === true;
-    const providerEnabled = await isProviderEnabled().catch(() => false);
-
-    const restQueue: QueueMap = { ...queue };
-    for (const key of dueKeys) delete restQueue[key];
-
-    if (!providerEnabled || !autoSyncEnabled) {
-      await writeQueue(restQueue);
-      await scheduleNextAlarm(restQueue);
-      return;
-    }
-
-    try {
-      const outcome = await syncConversations(dueConversationIds, instanceId);
-      for (const conversationId of outcome?.retryConversationIds || []) {
-        restQueue[String(conversationId)] = now + outcome!.retryDelayMs;
-      }
-      const nextQueue = trimQueue(restQueue, maxItems);
-      await writeQueue(nextQueue);
-      await scheduleNextAlarm(nextQueue);
-    } catch (error) {
-      if (isAlreadyRunningError(error)) {
-        const delayedQueue: QueueMap = { ...queue };
-        const delayedDueAt = now + debounceMs;
-        for (const conversationId of dueConversationIds) delayedQueue[String(conversationId)] = delayedDueAt;
-        const trimmed = trimQueue(delayedQueue, maxItems);
-        await writeQueue(trimmed);
-        await scheduleNextAlarm(trimmed);
-        return;
-      }
-
-      const retryDelayMs = Number(getFailureRetryDelayMs?.(error));
-      if (Number.isFinite(retryDelayMs) && retryDelayMs > 0) {
-        const delayedQueue: QueueMap = { ...restQueue };
-        const delayedDueAt = now + Math.floor(retryDelayMs);
-        for (const conversationId of dueConversationIds) delayedQueue[String(conversationId)] = delayedDueAt;
-        const trimmed = trimQueue(delayedQueue, maxItems);
-        await writeQueue(trimmed);
-        await scheduleNextAlarm(trimmed);
-        return;
-      }
-
-      await writeQueue(restQueue);
-      await scheduleNextAlarm(restQueue);
-    }
+    });
   };
 
   const flush = () => {
     if (flushRun) return flushRun;
-    const run = flushOnce();
+    const run = flushOnce()
+      .catch(async (error) => {
+        // Storage and scheduling failures are not provider failures. Keep durable
+        // work intact and allow a later alarm to recover it.
+        if (infra.alarms.isAvailable()) {
+          await mutateQueue(async () => {
+            activeDue = {};
+            await infra.alarms.create(alarmName, { when: infra.now() + 60_000 });
+          }).catch(() => {});
+        }
+        throw error;
+      })
+      .finally(() => {
+        activeDue = {};
+        if (flushRun === run) flushRun = null;
+      });
     flushRun = run;
-    void run.finally(() => {
-      if (flushRun === run) flushRun = null;
-    });
     return run;
   };
 
