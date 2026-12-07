@@ -7,7 +7,7 @@ import {
   NOTION_AUTO_SYNC_DEBOUNCE_ALARM_NAME,
   NOTION_AUTO_SYNC_DEBOUNCE_MS,
   NOTION_AUTO_SYNC_ENABLED_STORAGE_KEY,
-  NOTION_AUTO_SYNC_QUEUE_MAX_ITEMS,
+  NOTION_AUTO_SYNC_MAX_BATCH_SIZE,
   NOTION_AUTO_SYNC_QUEUE_STORAGE_KEY,
 } from '@services/sync/auto-sync/auto-sync-keys';
 import {
@@ -41,7 +41,7 @@ export function createNotionAutoSyncScheduler(
     enabledStorageKey: NOTION_AUTO_SYNC_ENABLED_STORAGE_KEY,
     alarmName: NOTION_AUTO_SYNC_DEBOUNCE_ALARM_NAME,
     debounceMs: NOTION_AUTO_SYNC_DEBOUNCE_MS,
-    maxItems: NOTION_AUTO_SYNC_QUEUE_MAX_ITEMS,
+    maxBatchSize: NOTION_AUTO_SYNC_MAX_BATCH_SIZE,
     infra,
     getInstanceId: deps.getInstanceId,
     isProviderEnabled: () => isSyncProviderEnabled('notion'),

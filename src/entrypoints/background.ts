@@ -146,7 +146,9 @@ export default defineBackground(() => {
   });
 
   onAlarm((alarm) => {
-    void services.autoSync.handleAlarm(String(alarm?.name || ''));
+    void Promise.resolve(services.autoSync.handleAlarm(String(alarm?.name || ''))).catch((error) => {
+      console.error('[SyncNos] Background alarm failed', error);
+    });
   });
 
   const githubProviderEnabledKey = syncProviderEnabledStorageKey('github');

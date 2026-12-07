@@ -1,6 +1,7 @@
 export type AlarmCreateInfo = {
   when?: number;
   delayInMinutes?: number;
+  periodInMinutes?: number;
 };
 
 export type Alarm = {
@@ -18,37 +19,27 @@ export function isAlarmsAvailable(): boolean {
   return !!api?.create && !!api?.onAlarm?.addListener;
 }
 
-export function create(name: string, info: AlarmCreateInfo): boolean {
+export async function create(name: string, info: AlarmCreateInfo): Promise<boolean> {
   const api = getAlarmsApi();
   if (!api?.create) return false;
-  try {
-    api.create(name, info);
-    return true;
-  } catch (_e) {
-    return false;
-  }
+  await api.create(name, info);
+  return true;
 }
 
 export async function clear(name: string): Promise<boolean> {
-  const api = getAlarmsApi();
-  if (!api?.clear) return false;
-
-  try {
-    const result = api.clear(name);
-    if (result && typeof result.then === 'function') {
-      return !!(await result);
-    }
-  } catch (_e) {
-    // ignore and fallback to callback style
+  const anyGlobal = globalThis as any;
+  const chrome = anyGlobal.chrome;
+  if (chrome?.alarms?.clear) {
+    return new Promise<boolean>((resolve, reject) => {
+      chrome.alarms.clear(name, (wasCleared: boolean) => {
+        const error = chrome.runtime?.lastError;
+        if (error) reject(new Error(String(error.message || error)));
+        else resolve(wasCleared === true);
+      });
+    });
   }
-
-  return await new Promise<boolean>((resolve) => {
-    try {
-      api.clear(name, (wasCleared: boolean) => resolve(!!wasCleared));
-    } catch (_e) {
-      resolve(false);
-    }
-  });
+  const api = anyGlobal.browser?.alarms;
+  return api?.clear ? (await api.clear(name)) === true : false;
 }
 
 export function onAlarm(listener: (alarm: Alarm) => void): () => void {

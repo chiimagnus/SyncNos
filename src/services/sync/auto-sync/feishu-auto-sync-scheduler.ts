@@ -7,7 +7,7 @@ import {
   FEISHU_AUTO_SYNC_DEBOUNCE_ALARM_NAME,
   FEISHU_AUTO_SYNC_DEBOUNCE_MS,
   FEISHU_AUTO_SYNC_ENABLED_STORAGE_KEY,
-  FEISHU_AUTO_SYNC_QUEUE_MAX_ITEMS,
+  FEISHU_AUTO_SYNC_MAX_BATCH_SIZE,
   FEISHU_AUTO_SYNC_QUEUE_STORAGE_KEY,
 } from '@services/sync/auto-sync/auto-sync-keys';
 import {
@@ -41,7 +41,7 @@ export function createFeishuAutoSyncScheduler(
     enabledStorageKey: FEISHU_AUTO_SYNC_ENABLED_STORAGE_KEY,
     alarmName: FEISHU_AUTO_SYNC_DEBOUNCE_ALARM_NAME,
     debounceMs: FEISHU_AUTO_SYNC_DEBOUNCE_MS,
-    maxItems: FEISHU_AUTO_SYNC_QUEUE_MAX_ITEMS,
+    maxBatchSize: FEISHU_AUTO_SYNC_MAX_BATCH_SIZE,
     infra,
     getInstanceId: deps.getInstanceId,
     isProviderEnabled: () => isSyncProviderEnabled('feishu'),

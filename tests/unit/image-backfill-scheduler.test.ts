@@ -27,7 +27,7 @@ function makeInfra(startNow = 1_000_000, alarmsAvailable = true) {
     },
     alarms: {
       isAvailable: () => alarmsAvailable,
-      create: (name, info) => {
+      create: async (name, info) => {
         alarm.name = name;
         alarm.when = info.when;
         alarm.cleared = false;
@@ -153,6 +153,61 @@ describe('image backfill scheduler', () => {
     await scheduler.enqueueWithKeys(7, ['new-image']);
     await scheduler.flush();
     expect(backfillMocks.backfillConversationImages).toHaveBeenLastCalledWith({ conversationId: 7 });
+  });
+
+  it.each([[[]], [['new-image']]])(
+    'never narrows a full request followed by concurrent incremental work',
+    async (keys) => {
+      const pack = makeInfra();
+      pack.storage[AI_CHAT_IMAGE_CACHE_ENABLED_STORAGE_KEY] = true;
+      const scheduler = createImageBackfillScheduler({ onConversationChanged: vi.fn() }, pack.infra);
+      await Promise.all([
+        scheduler.enqueue(7, 'full'),
+        scheduler.enqueueWithKeys(7, keys),
+        scheduler.enqueueWithKeys(7, ['other-image']),
+      ]);
+      await scheduler.flush();
+      expect(backfillMocks.backfillConversationImages).toHaveBeenCalledTimes(1);
+      expect(backfillMocks.backfillConversationImages).toHaveBeenCalledWith({ conversationId: 7 });
+    },
+  );
+
+  it('preserves equal and new keys enqueued during the active download', async () => {
+    const pack = makeInfra();
+    pack.storage[AI_CHAT_IMAGE_CACHE_ENABLED_STORAGE_KEY] = true;
+    const scheduler = createImageBackfillScheduler({ onConversationChanged: vi.fn() }, pack.infra);
+    let finish!: (value: ReturnType<typeof result>) => void;
+    backfillMocks.backfillConversationImages.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
+    await scheduler.enqueueWithKeys(7, ['same']);
+    const active = scheduler.flush();
+    await vi.waitFor(() => expect(backfillMocks.backfillConversationImages).toHaveBeenCalledTimes(1));
+    await scheduler.enqueueWithKeys(7, ['same', 'new']);
+    finish(result());
+    await active;
+    pack.setNow(pack.storage[AI_CHAT_IMAGE_BACKFILL_QUEUE_STORAGE_KEY]['7']);
+    await scheduler.flush();
+    expect(backfillMocks.backfillConversationImages).toHaveBeenLastCalledWith({
+      conversationId: 7,
+      messageKeys: ['same', 'new'],
+    });
+    expect(pack.storage[AI_CHAT_IMAGE_BACKFILL_QUEUE_STORAGE_KEY]).toEqual({});
+  });
+
+  it('does not retain scoped hints across disabled enqueues and previously persisted full work', async () => {
+    const pack = makeInfra();
+    const scheduler = createImageBackfillScheduler({ onConversationChanged: vi.fn() }, pack.infra);
+    await scheduler.enqueueWithKeys(7, ['disabled']);
+    pack.storage[AI_CHAT_IMAGE_CACHE_ENABLED_STORAGE_KEY] = true;
+    pack.storage[AI_CHAT_IMAGE_BACKFILL_QUEUE_STORAGE_KEY] = { '7': pack.infra.now() };
+    await scheduler.enqueueWithKeys(7, ['new']);
+    await scheduler.flush();
+    expect(backfillMocks.backfillConversationImages).toHaveBeenCalledTimes(1);
+    expect(backfillMocks.backfillConversationImages).toHaveBeenCalledWith({ conversationId: 7 });
   });
 
   it('retains a failed scoped download in the durable queue and retries after connectivity returns', async () => {

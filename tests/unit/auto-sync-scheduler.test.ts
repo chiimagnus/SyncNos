@@ -13,6 +13,7 @@ function makeInfra(startNow = 1_000_000) {
     name: '',
     when: 0,
     cleared: false,
+    periodInMinutes: undefined as number | undefined,
   };
 
   const infra: AutoSyncSchedulerInfra = {
@@ -29,9 +30,10 @@ function makeInfra(startNow = 1_000_000) {
     },
     alarms: {
       isAvailable: () => true,
-      create: (name, info) => {
+      create: async (name, info) => {
         alarm.name = name;
         alarm.when = info.when;
+        alarm.periodInMinutes = info.periodInMinutes;
         alarm.cleared = false;
         return true;
       },
@@ -70,6 +72,75 @@ describe('auto-sync-scheduler-core', () => {
     syncConversations = vi.fn().mockResolvedValue(undefined);
   });
 
+  it('keeps a periodic wake-up armed during in-flight remote work and restores a one-shot alarm afterward', async () => {
+    const now = infraPack.infra.now();
+    infraPack.storage[ENABLED_KEY] = true;
+    infraPack.storage[QUEUE_KEY] = { '1': now };
+    let release!: () => void;
+    let started!: () => void;
+    const entered = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    syncConversations.mockImplementationOnce(async () => {
+      started();
+      await new Promise<void>((resolve) => {
+        release = resolve;
+      });
+    });
+    const scheduler = createAutoSyncSchedulerCore({
+      queueStorageKey: QUEUE_KEY,
+      enabledStorageKey: ENABLED_KEY,
+      alarmName: ALARM_NAME,
+      debounceMs: 10_000,
+      maxBatchSize: 200,
+      infra: infraPack.infra,
+      getInstanceId: () => 'i-recovery',
+      isProviderEnabled,
+      syncConversations,
+    });
+    const running = scheduler.flush();
+    await entered;
+    expect(infraPack.alarm).toMatchObject({ when: now + 60_000, periodInMinutes: 1 });
+    await scheduler.enqueue(2, 'new-event');
+    expect(infraPack.alarm.periodInMinutes).toBe(1);
+    expect(scheduler.flush()).toBe(running);
+    expect(infraPack.storage[QUEUE_KEY]).toEqual({ '1': now, '2': now + 10_000 });
+    release();
+    await running;
+    expect(infraPack.storage[QUEUE_KEY]).toEqual({ '2': now + 10_000 });
+    expect(infraPack.alarm.periodInMinutes).toBeUndefined();
+    expect(infraPack.alarm.when).toBe(now + 10_000);
+    infraPack.advance(10_000);
+    await scheduler.flush();
+    expect(infraPack.storage[QUEUE_KEY]).toEqual({});
+    expect(infraPack.alarm.cleared).toBe(true);
+  });
+
+  it('drains 10,000 persisted events after a restart without losing or duplicating IDs', async () => {
+    infraPack.storage[ENABLED_KEY] = true;
+    infraPack.storage[QUEUE_KEY] = Object.fromEntries(
+      Array.from({ length: 10_000 }, (_, i) => [String(i + 1), infraPack.infra.now()]),
+    );
+    const scheduler = createAutoSyncSchedulerCore({
+      queueStorageKey: QUEUE_KEY,
+      enabledStorageKey: ENABLED_KEY,
+      alarmName: ALARM_NAME,
+      debounceMs: 10_000,
+      maxBatchSize: 200,
+      infra: infraPack.infra,
+      getInstanceId: () => 'restarted',
+      isProviderEnabled,
+      syncConversations,
+    });
+    for (let i = 0; i < 50; i++) await scheduler.flush();
+    expect(infraPack.storage[QUEUE_KEY]).toEqual({});
+    expect(syncConversations).toHaveBeenCalledTimes(50);
+    const ids = syncConversations.mock.calls.flatMap(([batch]) => batch);
+    expect(ids).toHaveLength(10_000);
+    expect(new Set(ids).size).toBe(10_000);
+    expect(infraPack.alarm.cleared).toBe(true);
+  });
+
   it('exports the same queue normalization used by scheduler reads', () => {
     expect(
       normalizeAutoSyncQueue({
@@ -90,7 +161,7 @@ describe('auto-sync-scheduler-core', () => {
       enabledStorageKey: ENABLED_KEY,
       alarmName: ALARM_NAME,
       debounceMs: 60_000,
-      maxItems: 200,
+      maxBatchSize: 200,
       infra: infraPack.infra,
       getInstanceId: () => 'i-fractional',
       isProviderEnabled,
@@ -112,7 +183,7 @@ describe('auto-sync-scheduler-core', () => {
       enabledStorageKey: ENABLED_KEY,
       alarmName: ALARM_NAME,
       debounceMs: 60_000,
-      maxItems: 200,
+      maxBatchSize: 200,
       infra: infraPack.infra,
       getInstanceId: () => 'i-storage-failure',
       isProviderEnabled,
@@ -135,7 +206,7 @@ describe('auto-sync-scheduler-core', () => {
       enabledStorageKey: ENABLED_KEY,
       alarmName: ALARM_NAME,
       debounceMs: 60_000,
-      maxItems: 200,
+      maxBatchSize: 200,
       infra: infraPack.infra,
       getInstanceId: () => 'i-storage-read-failure',
       isProviderEnabled,
@@ -153,7 +224,7 @@ describe('auto-sync-scheduler-core', () => {
       enabledStorageKey: ENABLED_KEY,
       alarmName: ALARM_NAME,
       debounceMs: 60_000,
-      maxItems: 200,
+      maxBatchSize: 200,
       infra: infraPack.infra,
       getInstanceId: () => 'i-1',
       isProviderEnabled,
@@ -168,6 +239,66 @@ describe('auto-sync-scheduler-core', () => {
     expect(secondDueAt).toBeGreaterThan(firstDueAt);
   });
 
+  it.each([false, true])('preserves concurrent enqueues during flush (retry=%s)', async (retry) => {
+    const now = infraPack.infra.now();
+    infraPack.storage[ENABLED_KEY] = true;
+    infraPack.storage[QUEUE_KEY] = { '1': now };
+    let finish!: (value: any) => void;
+    syncConversations.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
+    const scheduler = createAutoSyncSchedulerCore({
+      queueStorageKey: QUEUE_KEY,
+      enabledStorageKey: ENABLED_KEY,
+      alarmName: ALARM_NAME,
+      debounceMs: 0,
+      maxBatchSize: 200,
+      infra: infraPack.infra,
+      getInstanceId: () => 'concurrent',
+      isProviderEnabled,
+      syncConversations,
+    });
+
+    const run = scheduler.flush();
+    await vi.waitFor(() => expect(syncConversations).toHaveBeenCalledTimes(1));
+    await Promise.all([scheduler.enqueue(1, 'new revision'), scheduler.enqueue(2, 'new conversation')]);
+    expect(infraPack.storage[QUEUE_KEY]).toEqual({ '1': now + 1, '2': now });
+    finish(retry ? { retryConversationIds: [1], retryDelayMs: 60_000 } : undefined);
+    await run;
+    expect(infraPack.storage[QUEUE_KEY]).toEqual({ '1': now + 1, '2': now });
+    infraPack.advance(1);
+    await scheduler.flush();
+    expect(syncConversations).toHaveBeenLastCalledWith([1, 2], 'concurrent');
+    expect(infraPack.storage[QUEUE_KEY]).toEqual({});
+  });
+
+  it('retains queued work when reading provider settings fails', async () => {
+    const now = infraPack.infra.now();
+    infraPack.storage[ENABLED_KEY] = true;
+    infraPack.storage[QUEUE_KEY] = { '1': now };
+    isProviderEnabled.mockRejectedValueOnce(new Error('settings read failed'));
+    const scheduler = createAutoSyncSchedulerCore({
+      queueStorageKey: QUEUE_KEY,
+      enabledStorageKey: ENABLED_KEY,
+      alarmName: ALARM_NAME,
+      debounceMs: 0,
+      maxBatchSize: 200,
+      infra: infraPack.infra,
+      getInstanceId: () => 'settings-failure',
+      isProviderEnabled,
+      syncConversations,
+    });
+    await expect(scheduler.flush()).rejects.toThrow('settings read failed');
+    expect(syncConversations).not.toHaveBeenCalled();
+    expect(infraPack.storage[QUEUE_KEY]).toEqual({ '1': now });
+    expect(infraPack.alarm.when).toBe(now + 60_000);
+    await scheduler.flush();
+    expect(infraPack.storage[QUEUE_KEY]).toEqual({});
+  });
+
   it('schedules alarm at earliest dueAt across ids', async () => {
     infraPack.storage[ENABLED_KEY] = true;
     const scheduler = createAutoSyncSchedulerCore({
@@ -175,7 +306,7 @@ describe('auto-sync-scheduler-core', () => {
       enabledStorageKey: ENABLED_KEY,
       alarmName: ALARM_NAME,
       debounceMs: 60_000,
-      maxItems: 200,
+      maxBatchSize: 200,
       infra: infraPack.infra,
       getInstanceId: () => 'i-1',
       isProviderEnabled,
@@ -198,7 +329,7 @@ describe('auto-sync-scheduler-core', () => {
       enabledStorageKey: ENABLED_KEY,
       alarmName: ALARM_NAME,
       debounceMs: 60_000,
-      maxItems: 200,
+      maxBatchSize: 200,
       infra: infraPack.infra,
       getInstanceId: () => 'i-future',
       isProviderEnabled,
@@ -222,7 +353,7 @@ describe('auto-sync-scheduler-core', () => {
       enabledStorageKey: ENABLED_KEY,
       alarmName: ALARM_NAME,
       debounceMs: 0,
-      maxItems: 200,
+      maxBatchSize: 200,
       infra: infraPack.infra,
       getInstanceId: () => 'partial-batch',
       isProviderEnabled,
@@ -244,7 +375,7 @@ describe('auto-sync-scheduler-core', () => {
       enabledStorageKey: ENABLED_KEY,
       alarmName: ALARM_NAME,
       debounceMs: 60_000,
-      maxItems: 200,
+      maxBatchSize: 200,
       infra: infraPack.infra,
       getInstanceId: () => 'i-2',
       isProviderEnabled,
@@ -265,7 +396,7 @@ describe('auto-sync-scheduler-core', () => {
       enabledStorageKey: ENABLED_KEY,
       alarmName: ALARM_NAME,
       debounceMs: 60_000,
-      maxItems: 200,
+      maxBatchSize: 200,
       infra: infraPack.infra,
       getInstanceId: () => 'i-3',
       isProviderEnabled,
@@ -299,7 +430,7 @@ describe('auto-sync-scheduler-core', () => {
       enabledStorageKey: ENABLED_KEY,
       alarmName: ALARM_NAME,
       debounceMs: 60_000,
-      maxItems: 200,
+      maxBatchSize: 200,
       infra: infraPack.infra,
       getInstanceId: () => 'i-6',
       isProviderEnabled,
@@ -329,7 +460,7 @@ describe('auto-sync-scheduler-core', () => {
       enabledStorageKey: ENABLED_KEY,
       alarmName: ALARM_NAME,
       debounceMs: 60_000,
-      maxItems: 200,
+      maxBatchSize: 200,
       infra: infraPack.infra,
       getInstanceId: () => 'i-4',
       isProviderEnabled,
@@ -352,7 +483,7 @@ describe('auto-sync-scheduler-core', () => {
       enabledStorageKey: ENABLED_KEY,
       alarmName: ALARM_NAME,
       debounceMs: 60_000,
-      maxItems: 200,
+      maxBatchSize: 200,
       infra: infraPack.infra,
       getInstanceId: () => 'i-message-only',
       isProviderEnabled,
@@ -375,7 +506,7 @@ describe('auto-sync-scheduler-core', () => {
       enabledStorageKey: ENABLED_KEY,
       alarmName: ALARM_NAME,
       debounceMs: 60_000,
-      maxItems: 200,
+      maxBatchSize: 200,
       infra: infraPack.infra,
       getInstanceId: () => 'i-retry',
       isProviderEnabled,
@@ -391,6 +522,59 @@ describe('auto-sync-scheduler-core', () => {
     expect(infraPack.alarm.when).toBe(now + 30_000);
   });
 
+  it.each([1, 199, 200, 201, 401, 1000])(
+    'retains every one of %i enqueues and drains in bounded batches',
+    async (count) => {
+      infraPack.storage[ENABLED_KEY] = true;
+      const scheduler = createAutoSyncSchedulerCore({
+        queueStorageKey: QUEUE_KEY,
+        enabledStorageKey: ENABLED_KEY,
+        alarmName: ALARM_NAME,
+        debounceMs: 0,
+        maxBatchSize: 200,
+        infra: infraPack.infra,
+        getInstanceId: () => 'i-capacity',
+        isProviderEnabled,
+        syncConversations,
+      });
+      await Promise.all(Array.from({ length: count }, (_, index) => scheduler.enqueue(index + 1, 'bulk')));
+      expect(Object.keys(infraPack.storage[QUEUE_KEY])).toHaveLength(count);
+      for (let batch = 0; batch < Math.ceil(count / 200); batch += 1) await scheduler.flush();
+      expect(infraPack.storage[QUEUE_KEY]).toEqual({});
+      const ids = syncConversations.mock.calls.flatMap(([batch]) => {
+        expect(batch.length).toBeLessThanOrEqual(200);
+        return batch;
+      });
+      expect(ids.sort((a, b) => a - b)).toEqual(Array.from({ length: count }, (_, index) => index + 1));
+      expect(infraPack.alarm.cleared).toBe(true);
+    },
+  );
+
+  it.each(['partial', 'throw', 'busy'])('computes retry deadlines after a slow %s outcome', async (kind) => {
+    infraPack.storage[ENABLED_KEY] = true;
+    infraPack.storage[QUEUE_KEY] = { '1': infraPack.infra.now() - 1 };
+    syncConversations.mockImplementationOnce(async () => {
+      infraPack.advance(900_000);
+      if (kind === 'partial') return { retryConversationIds: [1], retryDelayMs: 60_000 };
+      throw Object.assign(new Error('failed'), { code: kind === 'busy' ? 'sync_already_running' : 'network' });
+    });
+    const scheduler = createAutoSyncSchedulerCore({
+      queueStorageKey: QUEUE_KEY,
+      enabledStorageKey: ENABLED_KEY,
+      alarmName: ALARM_NAME,
+      debounceMs: 60_000,
+      maxBatchSize: 200,
+      infra: infraPack.infra,
+      getInstanceId: () => 'i-slow',
+      isProviderEnabled,
+      syncConversations,
+      getFailureRetryDelayMs: () => 60_000,
+    });
+    await scheduler.flush();
+    expect(infraPack.storage[QUEUE_KEY]).toEqual({ '1': infraPack.infra.now() + 60_000 });
+    expect(infraPack.alarm.when).toBe(infraPack.infra.now() + 60_000);
+  });
+
   it('preserves existing failure removal behavior when no retry policy is configured', async () => {
     infraPack.storage[ENABLED_KEY] = true;
     infraPack.storage[QUEUE_KEY] = { '1': infraPack.infra.now() - 1 };
@@ -400,7 +584,7 @@ describe('auto-sync-scheduler-core', () => {
       enabledStorageKey: ENABLED_KEY,
       alarmName: ALARM_NAME,
       debounceMs: 60_000,
-      maxItems: 200,
+      maxBatchSize: 200,
       infra: infraPack.infra,
       getInstanceId: () => 'i-default',
       isProviderEnabled,
@@ -422,7 +606,7 @@ describe('auto-sync-scheduler-core', () => {
       enabledStorageKey: ENABLED_KEY,
       alarmName: ALARM_NAME,
       debounceMs: 0,
-      maxItems: 200,
+      maxBatchSize: 200,
       infra: infraPack.infra,
       getInstanceId: () => 'i-no-fallback',
       isProviderEnabled,
@@ -450,7 +634,7 @@ describe('auto-sync-scheduler-core', () => {
       enabledStorageKey: ENABLED_KEY,
       alarmName: ALARM_NAME,
       debounceMs: 60_000,
-      maxItems: 200,
+      maxBatchSize: 200,
       infra: infraPack.infra,
       getInstanceId: () => 'i-5',
       isProviderEnabled,

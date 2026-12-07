@@ -6,7 +6,7 @@ import {
   GITHUB_AUTO_SYNC_DEBOUNCE_ALARM_NAME,
   GITHUB_AUTO_SYNC_DEBOUNCE_MS,
   GITHUB_AUTO_SYNC_ENABLED_STORAGE_KEY,
-  GITHUB_AUTO_SYNC_QUEUE_MAX_ITEMS,
+  GITHUB_AUTO_SYNC_MAX_BATCH_SIZE,
   GITHUB_AUTO_SYNC_QUEUE_STORAGE_KEY,
 } from '@services/sync/auto-sync/auto-sync-keys';
 import {
@@ -73,7 +73,7 @@ export function createGithubAutoSyncScheduler(
     enabledStorageKey: GITHUB_AUTO_SYNC_ENABLED_STORAGE_KEY,
     alarmName: GITHUB_AUTO_SYNC_DEBOUNCE_ALARM_NAME,
     debounceMs: GITHUB_AUTO_SYNC_DEBOUNCE_MS,
-    maxItems: GITHUB_AUTO_SYNC_QUEUE_MAX_ITEMS,
+    maxBatchSize: GITHUB_AUTO_SYNC_MAX_BATCH_SIZE,
     infra,
     getInstanceId: deps.getInstanceId,
     isProviderEnabled: () => isSyncProviderEnabled('github'),
@@ -96,7 +96,7 @@ export function createGithubAutoSyncScheduler(
     if (!infra.alarms.isAvailable()) return;
     const now = infra.now();
     const dueAt = when > now ? Math.floor(when) : now;
-    infra.alarms.create(GITHUB_AUTO_SYNC_CLEANUP_ALARM_NAME, { when: dueAt });
+    await infra.alarms.create(GITHUB_AUTO_SYNC_CLEANUP_ALARM_NAME, { when: dueAt });
   };
 
   const scheduleCleanupFailure = async (error: unknown) => {
@@ -140,11 +140,10 @@ export function createGithubAutoSyncScheduler(
 
   const flushCleanup = () => {
     if (cleanupRun) return cleanupRun;
-    const run = flushCleanupOnce();
-    cleanupRun = run;
-    void run.finally(() => {
+    const run = flushCleanupOnce().finally(() => {
       if (cleanupRun === run) cleanupRun = null;
     });
+    cleanupRun = run;
     return run;
   };
 
