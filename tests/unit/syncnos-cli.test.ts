@@ -1006,6 +1006,26 @@ describe('syncnos CLI instance selection', () => {
     }
   });
 
+  it('treats escaped help-like values as business data, not help requests', async () => {
+    const { runtimeRoot, homeDir } = await roots();
+    const instance = await startFakeInstance(runtimeRoot, 'helium-main', 'chromium', {
+      onRequest(request) {
+        if (request.method === 'comments.add' || request.method === 'conversation.search') return { data: {} };
+        return null;
+      },
+    });
+    try {
+      expect((await run(['comments', 'add', '1', '--text=--help'], runtimeRoot, homeDir)).exitCode).toBe(0);
+      expect((await run(['search', '--', '--help'], runtimeRoot, homeDir)).exitCode).toBe(0);
+      expect(instance.requests.some((r) => r.method === 'comments.add' && r.params.text === '--help')).toBe(true);
+      expect(instance.requests.some((r) => r.method === 'conversation.search' && r.params.query === '--help')).toBe(
+        true,
+      );
+    } finally {
+      await instance.stop();
+    }
+  });
+
   it('routes comment and mention commands without any raw locator surface', async () => {
     const { runtimeRoot, homeDir } = await roots();
     const instance = await startFakeInstance(runtimeRoot, 'comment-instance', 'chromium', {

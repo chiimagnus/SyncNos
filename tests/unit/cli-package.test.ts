@@ -195,6 +195,26 @@ describe('CLI package staging', () => {
     const env = { ...process.env, HOME: homeDir, TMPDIR: runtimeRoot };
     const help = execFileSync(binPath, ['--help'], { encoding: 'utf8', env });
     expect(help).toContain('Usage: syncnos');
+    expect(execFileSync(binPath, ['--version'], { encoding: 'utf8', env }).trim()).toBe('1.13.3-rc1');
+    // Traverse the installed artifact's actual discovery tree. It must not
+    // require a browser or source checkout to supply leaf help.
+    const discovered = new Set<string>();
+    const visit = (path: string[], text: string) => {
+      const section = text.split('\nCommands:\n')[1]?.split('\n\n')[0];
+      for (const line of section?.split('\n') ?? []) {
+        const name = line.trim().split(/\s+/)[0];
+        if (!name) continue;
+        const child = [...path, name];
+        const detail = execFileSync(binPath, [...child, '--help'], { encoding: 'utf8', env });
+        expect(detail).toContain('Usage: syncnos ' + child.join(' '));
+        discovered.add(child.join(' '));
+        visit(child, detail);
+      }
+    };
+    visit([], help);
+    expect(discovered).toContain('notion config reset-database');
+    expect(discovered).toContain('backup import');
+    expect(discovered.size).toBeGreaterThan(60);
 
     const capabilities = JSON.parse(execFileSync(binPath, ['capabilities'], { encoding: 'utf8', env }));
     expect(capabilities.ok).toBe(true);
@@ -224,5 +244,5 @@ describe('CLI package staging', () => {
     expect(installedReadmeZh.equals(await readFile(join(REPO_ROOT, 'README.zh-CN.md')))).toBe(true);
     expect(installedPackage.version).toBe('1.13.3-rc1');
     expect(installedPackage.version).not.toBe('2003.08.20');
-  });
+  }, 30000);
 });

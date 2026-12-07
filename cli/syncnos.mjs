@@ -1,11 +1,12 @@
 #!/usr/bin/env node
 
 import { Buffer } from 'node:buffer';
-import { realpathSync } from 'node:fs';
+import { readFileSync, realpathSync } from 'node:fs';
 import { resolve as resolvePath } from 'node:path';
 import process from 'node:process';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath, pathToFileURL, URL, URLSearchParams } from 'node:url';
+import { parseArgs as parseNodeArgs } from 'node:util';
 
 import { discoverInstalledBrowsers, listBrowserTargets } from './browser-targets.mjs';
 import { contract } from './contract.mjs';
@@ -47,189 +48,92 @@ function codedError(code, message, exitCode = EXIT.transport, extra = null) {
   return error;
 }
 
-function parseArgs(argv) {
+// Flag names and types are shared by the parser and command help.
+const FLAGS = {
+  instance: ['instance', 'string', '<id>', 'Select an exact online CLI instance.'],
+  human: ['human', 'boolean', '', 'Pretty-print for human inspection instead of the JSON envelope.'],
+  'set-default': ['setDefault', 'string', '<id>', 'Persist the selected online instance as default.'],
+  'clear-default': ['clearDefault', 'boolean', '', 'Remove the persistent default.'],
+  source: ['sourceKey', 'string', '<key>', 'Source filter (default: all).'],
+  site: ['siteKey', 'string', '<key>', 'Site filter (default: all).'],
+  limit: ['limit', 'string', '<n>', 'Positive integer; see command-specific bounds.'],
+  cursor: ['cursor', 'string', '<cursor>', 'Pass the previous returned cursor unchanged.'],
+  after: ['after', 'string', '<iso>', 'Activity at or after the ISO timestamp.'],
+  before: ['before', 'string', '<iso>', 'Activity before the ISO timestamp.'],
+  'merge-existing': ['mergeExisting', 'boolean', '', 'Allow merging with the existing URL identity.'],
+  keep: ['keep', 'string', '<id>', 'Required conversation ID to keep.'],
+  remove: ['remove', 'string', '<id>', 'Required conversation ID to remove.'],
+  text: ['text', 'string', '<text>', 'Required nonempty comment text; shell-quote as one value.'],
+  to: ['to', 'string', '<provider>', 'Required destination provider.'],
+  provider: ['provider', 'string', '<provider>', 'Required sync provider to inspect.'],
+  target: ['target', 'string', '<target>', 'Resolve the requested destination.'],
+  'message-key': ['messageKey', 'string', '<key>', 'Exact message key returned by get.'],
+  launch: ['launch', 'boolean', '', 'Open the destination in the browser; requires --target.'],
+  'no-wait': ['noWait', 'boolean', '', 'Return the accepted job ID without waiting.'],
+  timeout: ['timeout', 'string', '<seconds>', 'Wait timeout in positive integer seconds.'],
+  output: ['output', 'string', '<path>', 'Required host output path.'],
+  url: ['url', 'string', '<url>', 'Exact open HTTP(S) page URL, without credentials.'],
+  force: ['force', 'boolean', '', 'Allow replacing the specified output.'],
+  browser: ['browser', 'string', '<id>', 'Explicit browser product ID; see platform-specific choices.'],
+  'extension-id': ['extensionId', 'string', '<id>', 'Development extension ID; requires --browser.'],
+};
+
+function parseArgs(argv, platform) {
   const args = Array.from(argv || []);
-  if (!args.length || args.includes('--help') || args.includes('-h')) return { command: 'help' };
-  const command = args.shift();
-  const options = {
-    command,
-    instance: null,
-    human: false,
-    setDefault: null,
-    clearDefault: false,
-    sourceKey: null,
-    siteKey: null,
-    limit: null,
-    cursor: null,
-    after: null,
-    before: null,
-    mergeExisting: false,
-    keep: null,
-    remove: null,
-    text: null,
-    to: null,
-    provider: null,
-    target: null,
-    messageKey: null,
-    launch: false,
-    noWait: false,
-    timeout: null,
-    output: null,
-    url: null,
-    force: false,
-    browser: null,
-    extensionId: null,
-    positionals: [],
-    provided: new Set(),
-  };
-  const readValue = (flag) => {
-    const value = String(args.shift() || '').trim();
-    if (!value) throw codedError('usage_error', `${flag} requires a value`, EXIT.usage);
-    return value;
-  };
-  while (args.length) {
-    const token = args.shift();
-    if (token === '--instance') {
-      options.instance = readValue(token);
-      options.provided.add('instance');
-      continue;
+  if (!args.length) return { help: usage([], platform) };
+  if (args[0] === 'help') return { help: usage(args.slice(1), platform) };
+  if (args.length === 1 && args[0] === '--version') {
+    return { help: JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')).version };
+  }
+  const { values, positionals, tokens } = parseNodeArgs({
+    args,
+    allowPositionals: true,
+    tokens: true,
+    options: {
+      ...Object.fromEntries(Object.entries(FLAGS).map(([name, [, type]]) => [name, { type }])),
+      help: { type: 'boolean', short: 'h' },
+    },
+  });
+  if (values.help) {
+    if (
+      tokens.length !== positionals.length + 1 ||
+      tokens.at(-1)?.name !== 'help' ||
+      !['--help', '-h'].includes(args.at(-1))
+    ) {
+      throw codedError('usage_error', 'Help must follow a command path without other arguments', EXIT.usage);
     }
-    if (token === '--human') {
-      options.human = true;
-      options.provided.add('human');
-      continue;
+    return { help: usage(positionals, platform) };
+  }
+  const [command, ...rest] = positionals;
+  if (command === 'backup' || command === 'export') {
+    if (rest.length) rest[0] = rest[0].trim().toLowerCase();
+  }
+  const path = [command, ...rest];
+  const definition = commandDefinitions()
+    .filter((item) => item.words.every((word, index) => path[index] === word))
+    .sort((a, b) => b.words.length - a.words.length)[0];
+  if (!definition)
+    throw codedError(
+      'usage_error',
+      'Unknown or incomplete command: ' + (command || '(missing)') + '; see syncnos --help',
+      EXIT.usage,
+    );
+  const options = { command, positionals: rest };
+  for (const [name, [key, type]] of Object.entries(FLAGS)) {
+    const value = values[name];
+    if (value !== undefined && !definition.flags.includes(name)) {
+      throw codedError(
+        'usage_error',
+        'Option is not valid for ' + definition.words.join(' ') + ': --' + name,
+        EXIT.usage,
+      );
     }
-    if (token === '--set-default') {
-      options.setDefault = readValue(token);
-      options.provided.add('setDefault');
-      continue;
+    if (type === 'string' && value !== undefined && !String(value).trim()) {
+      throw codedError('usage_error', '--' + name + ' requires a value', EXIT.usage);
     }
-    if (token === '--clear-default') {
-      options.clearDefault = true;
-      options.provided.add('clearDefault');
-      continue;
-    }
-    if (token === '--source') {
-      options.sourceKey = readValue(token);
-      options.provided.add('sourceKey');
-      continue;
-    }
-    if (token === '--site') {
-      options.siteKey = readValue(token);
-      options.provided.add('siteKey');
-      continue;
-    }
-    if (token === '--limit') {
-      options.limit = readValue(token);
-      options.provided.add('limit');
-      continue;
-    }
-    if (token === '--cursor') {
-      options.cursor = readValue(token);
-      options.provided.add('cursor');
-      continue;
-    }
-    if (token === '--after') {
-      options.after = readValue(token);
-      options.provided.add('after');
-      continue;
-    }
-    if (token === '--before') {
-      options.before = readValue(token);
-      options.provided.add('before');
-      continue;
-    }
-    if (token === '--merge-existing') {
-      options.mergeExisting = true;
-      options.provided.add('mergeExisting');
-      continue;
-    }
-    if (token === '--keep') {
-      options.keep = readValue(token);
-      options.provided.add('keep');
-      continue;
-    }
-    if (token === '--remove') {
-      options.remove = readValue(token);
-      options.provided.add('remove');
-      continue;
-    }
-    if (token === '--text') {
-      options.text = readValue(token);
-      options.provided.add('text');
-      continue;
-    }
-    if (token === '--to') {
-      options.to = readValue(token);
-      options.provided.add('to');
-      continue;
-    }
-    if (token === '--provider') {
-      options.provider = readValue(token);
-      options.provided.add('provider');
-      continue;
-    }
-    if (token === '--target') {
-      options.target = readValue(token);
-      options.provided.add('target');
-      continue;
-    }
-    if (token === '--message-key') {
-      options.messageKey = readValue(token);
-      options.provided.add('messageKey');
-      continue;
-    }
-    if (token === '--launch') {
-      options.launch = true;
-      options.provided.add('launch');
-      continue;
-    }
-    if (token === '--no-wait') {
-      options.noWait = true;
-      options.provided.add('noWait');
-      continue;
-    }
-    if (token === '--timeout') {
-      options.timeout = readValue(token);
-      options.provided.add('timeout');
-      continue;
-    }
-    if (token === '--output') {
-      options.output = readValue(token);
-      options.provided.add('output');
-      continue;
-    }
-    if (token === '--url') {
-      options.url = readValue(token);
-      options.provided.add('url');
-      continue;
-    }
-    if (token === '--force') {
-      options.force = true;
-      options.provided.add('force');
-      continue;
-    }
-    if (token === '--browser') {
-      options.browser = readValue(token);
-      options.provided.add('browser');
-      continue;
-    }
-    if (token === '--extension-id') {
-      options.extensionId = readValue(token);
-      options.provided.add('extensionId');
-      continue;
-    }
-    if (String(token || '').startsWith('--')) throw codedError('usage_error', `Unknown argument: ${token}`, EXIT.usage);
-    options.positionals.push(String(token));
+    options[key] = type === 'boolean' ? value === true : value === undefined ? null : String(value).trim();
   }
   return options;
-}
-
-function assertAllowedOptions(options, allowed) {
-  for (const key of options.provided || []) {
-    if (!allowed.has(key))
-      throw codedError('usage_error', `Option is not valid for ${options.command}: ${key}`, EXIT.usage);
-  }
 }
 
 function parsePositiveInteger(value, label, { max = Number.MAX_SAFE_INTEGER } = {}) {
@@ -531,49 +435,50 @@ function parseSyncProvider(value, label = 'provider') {
   return provider;
 }
 
+const PROVIDER_CONFIG_KEYS = {
+  notion: {
+    'parent-page-id': 'parentPageId',
+    'parent-page-title': 'parentPageTitle',
+    'chat-database-id': ['databaseIds', 'chat'],
+    'article-database-id': ['databaseIds', 'article'],
+    'video-database-id': ['databaseIds', 'video'],
+  },
+  feishu: {
+    'client-id': 'clientId',
+    'client-secret': 'clientSecret',
+    'token-exchange-proxy-url': 'tokenExchangeProxyUrl',
+    'chat-folder': 'chatFolder',
+    'article-folder': 'articleFolder',
+    'video-folder': 'videoFolder',
+  },
+  obsidian: {
+    'api-base-url': 'apiBaseUrl',
+    'api-key': 'apiKey',
+    'auth-header-name': 'authHeaderName',
+    'chat-folder': 'chatFolder',
+    'article-folder': 'articleFolder',
+    'video-folder': 'videoFolder',
+    'group-by-domain': 'groupByDomain',
+  },
+  github: {
+    repository: 'repository',
+    branch: 'branch',
+    'chat-folder': 'chatFolder',
+    'article-folder': 'articleFolder',
+    'video-folder': 'videoFolder',
+    'group-by-domain': 'groupByDomain',
+    'chat-attachment-folder': 'chatAttachmentFolder',
+    'article-attachment-folder': 'articleAttachmentFolder',
+    'video-attachment-folder': 'videoAttachmentFolder',
+  },
+  siyuan: { 'base-url': 'baseUrl', 'notebook-id': 'notebookId', 'parent-id': 'parentId', mode: 'mode' },
+};
+
 function providerConfigPatch(provider, keyInput, value) {
   const key = String(keyInput || '')
     .trim()
     .toLowerCase();
-  const maps = {
-    notion: {
-      'parent-page-id': 'parentPageId',
-      'parent-page-title': 'parentPageTitle',
-      'chat-database-id': ['databaseIds', 'chat'],
-      'article-database-id': ['databaseIds', 'article'],
-      'video-database-id': ['databaseIds', 'video'],
-    },
-    feishu: {
-      'client-id': 'clientId',
-      'client-secret': 'clientSecret',
-      'token-exchange-proxy-url': 'tokenExchangeProxyUrl',
-      'chat-folder': 'chatFolder',
-      'article-folder': 'articleFolder',
-      'video-folder': 'videoFolder',
-    },
-    obsidian: {
-      'api-base-url': 'apiBaseUrl',
-      'api-key': 'apiKey',
-      'auth-header-name': 'authHeaderName',
-      'chat-folder': 'chatFolder',
-      'article-folder': 'articleFolder',
-      'video-folder': 'videoFolder',
-      'group-by-domain': 'groupByDomain',
-    },
-    github: {
-      repository: 'repository',
-      branch: 'branch',
-      'chat-folder': 'chatFolder',
-      'article-folder': 'articleFolder',
-      'video-folder': 'videoFolder',
-      'group-by-domain': 'groupByDomain',
-      'chat-attachment-folder': 'chatAttachmentFolder',
-      'article-attachment-folder': 'articleAttachmentFolder',
-      'video-attachment-folder': 'videoAttachmentFolder',
-    },
-    siyuan: { 'base-url': 'baseUrl', 'notebook-id': 'notebookId', 'parent-id': 'parentId', mode: 'mode' },
-  };
-  const target = maps[provider]?.[key];
+  const target = PROVIDER_CONFIG_KEYS[provider]?.[key];
   if (!target) throw codedError('usage_error', `Unknown ${provider} config key: ${key}`, EXIT.usage);
   if (Array.isArray(target)) return { [target[0]]: { [target[1]]: value } };
   if (target === 'groupByDomain') {
@@ -718,61 +623,375 @@ function writeResult(stream, result, human = false) {
   stream.write(human ? formatHuman(result) : `${JSON.stringify(result)}\n`);
 }
 
-function usage(platform = process.platform) {
-  const browserIds = listBrowserTargets({ platform }).join('|') || '<browser-id>';
-  return [
-    'Usage: syncnos <command> [options]',
+// Leaf definitions own command discovery, permitted flags, usage and detailed help.
+const GROUPS = {
+  conversation: 'Edit, merge, delete or repair saved conversations',
+  comments: 'Manage conversation comments',
+  mention: 'Find and build saved-item mentions',
+  notion: 'Configure Notion synchronization',
+  feishu: 'Configure Feishu synchronization',
+  obsidian: 'Configure Obsidian synchronization',
+  github: 'Configure GitHub synchronization',
+  siyuan: 'Configure SiYuan synchronization',
+  settings: 'Inspect and change public extension settings',
+  export: 'Export saved conversations to files',
+  backup: 'Back up or restore the local library',
+};
+
+function commandDefinitions() {
+  const commands = [];
+  const add = (path, summary, operands = '', flags = [], notes = '', offline = false) => {
+    commands.push({
+      words: path.split(' '),
+      summary,
+      operands,
+      flags: [...(offline ? [] : ['instance']), ...flags, 'human'],
+      notes,
+    });
+  };
+  const reference = '<conversation-id|SyncNos-URL>';
+  const ids = '<conversation-id> [...]';
+  const providerChoices = [...SYNC_PROVIDERS].join('|');
+  add(
+    'install',
+    'Register the CLI native host for the current user',
     '',
-    'Commands:',
-    `  install [--browser ${browserIds}] [--extension-id <id>]`,
-    `  uninstall [--browser ${browserIds}]`,
-    '  instances [--set-default <id> | --clear-default]',
-    '  status [--instance <id>]',
-    '  revision [--instance <id>]',
-    '  list [--source <key>] [--site <key>] [--limit <n>] [--cursor <lastActivityAt>,<id>]',
-    '  get <conversation-id|SyncNos-URL> [--message-key <key>]',
-    '  search <query> [--source <key>] [--site <key>] [--after <iso>] [--before <iso>] [--limit <n>]',
-    '  stats',
-    '  conversation update-url <conversation-id> <url> [--merge-existing]',
-    '  conversation merge --keep <conversation-id> --remove <conversation-id>',
-    '  conversation delete <conversation-id> [...]',
-    '  conversation backfill-images <conversation-id>',
-    '  capture [--url <open-page-url>]',
-    '  comments list <conversation-id>',
-    '  comments add <conversation-id> --text <text>',
-    '  comments reply <conversation-id> <parent-id> --text <text>',
-    '  comments delete <comment-id>',
-    '  mention search [query...] [--limit <n>]',
-    '  mention build <conversation-id>',
-    `  open <conversation-id|SyncNos-URL> [--target ${[...OPEN_TARGETS].join('|')}] [--launch]`,
-    '  link <conversation-id|SyncNos-URL> [--message-key <key>]   Create a clickable SyncNos-local citation',
-    '  capabilities',
-    '  notion auth status|start|disconnect',
-    '  notion pages list',
-    '  notion config get|set <key> <value>|reset-database <chat|article|video>',
-    '  feishu auth status|start|disconnect',
-    '  feishu config get|set <key> <value>',
-    '  obsidian config get|set <key> <value>',
-    '    group-by-domain: true|false',
-    '  obsidian test',
-    '  github auth status|start|poll|cancel|disconnect',
-    '  github repos list',
-    '  github config get|set <key> <value>',
-    '    keys: repository, branch, {chat,article,video}-folder, {chat,article,video}-attachment-folder, group-by-domain (true|false)',
-    '  github test|init',
-    '  siyuan config get | siyuan config set <base-url|notebook-id|parent-id|mode> <value>',
-    '  siyuan notebooks list | siyuan docs search [keyword...] | siyuan test (set the API token in extension settings)',
-    `  sync <conversation-id> [...] --to ${[...SYNC_PROVIDERS].join('|')} [--no-wait] [--timeout <seconds>]`,
-    `  sync status --provider ${[...SYNC_PROVIDERS].join('|')}`,
-    '  settings schema',
-    '  settings get [public-key]',
-    '  settings set <public-key> <value>',
-    '  export markdown <conversation-id> [...] --output <path> [--force]',
-    '  export json <conversation-id> [...] --output <path> [--force]',
-    '  backup export --output <path> [--force]',
-    '  backup import <path>',
-    '  doctor [--human]',
-  ].join('\n');
+    ['browser', 'extension-id'],
+    'Without --browser, detect supported installed browsers and deduplicate registration targets. ' +
+      'Only user-level registrations are written. Use an explicit browser and --extension-id only for a confirmed dev extension. ' +
+      'Do not edit browser profiles or manually patch native-host registration. Verify both installationHealthy and reachability using doctor.',
+    true,
+  );
+  add(
+    'uninstall',
+    'Remove SyncNos-owned native-host registrations',
+    '',
+    ['browser'],
+    'Without --browser, removes only declared SyncNos registration targets; removes the launcher after the last target is gone. ' +
+      'Inspect the returned affected targets. Does not remove the browser or its saved library.',
+    true,
+  );
+  add(
+    'instances',
+    'List online instances or change the persistent default',
+    '',
+    ['set-default', 'clear-default'],
+    '--set-default and --clear-default are mutually exclusive. Set a default only when requested; the target must be online. ' +
+      'Returns preferredCliInstanceId and instances.',
+    true,
+  );
+  add('status', 'Inspect the selected browser instance', '', [], 'Returns instance identity and ping data.');
+  add('revision', 'Read the selected library revision', '', [], 'Returns the selected instance and current revision.');
+  add(
+    'list',
+    'List a bounded page of saved conversations',
+    '',
+    ['source', 'site', 'limit', 'cursor'],
+    'Limit is capped at 200; omitted limit uses the extension default. Return cursor unchanged for the next page. Use export for complete file delivery.',
+  );
+  add(
+    'get',
+    'Read a saved conversation and its messages',
+    reference,
+    ['message-key'],
+    'Accepts a numeric ID or exact SyncNos citation URL. A message link or --message-key returns the conversation plus targetMessage. Conflicting keys fail.',
+  );
+  add(
+    'search',
+    'Search saved conversations',
+    '<query...>',
+    ['source', 'site', 'after', 'before', 'limit'],
+    'Nonempty query; default limit 20, capped at 100. ISO after must precede before when both are supplied.',
+  );
+  add('stats', 'Read library statistics');
+  add(
+    'conversation update-url',
+    'Change a conversation source URL',
+    '<conversation-id> <url>',
+    ['merge-existing'],
+    'May merge with an existing conversation only when --merge-existing is supplied; verify the retained identity.',
+  );
+  add(
+    'conversation merge',
+    'Merge two saved conversations',
+    '',
+    ['keep', 'remove'],
+    'Both --keep and --remove are required. Changes library contents; read back the retained item.',
+  );
+  add(
+    'conversation delete',
+    'Delete saved conversations',
+    ids,
+    [],
+    'Deletes the specified IDs from the local library.',
+  );
+  add(
+    'conversation backfill-images',
+    'Recover missing content images',
+    '<conversation-id>',
+    [],
+    'Uses the extension collector and saved source identity.',
+  );
+  add(
+    'capture',
+    'Collect an open webpage, AI conversation or video',
+    '',
+    ['url'],
+    'Without --url uses the active tab in the last-focused browser window. Prefer an exact known open URL; no match or multiple matches fails. ' +
+      'ChatGPT Advanced failure may retain earlier pages. Verify saved content before retrying. For video, inspect subtitleStatus; a saved item does not prove subtitle capture.',
+  );
+  const commentNotes =
+    'Text accepts Markdown and math source. Author is assigned by the extension; no caller override. Markdown images do not attach files. ' +
+    'Selection-anchored root comments require exact browser selection; never fabricate a locator.';
+  add('comments list', 'Read comment threads', '<conversation-id>');
+  add('comments add', 'Add a root comment', '<conversation-id>', ['text'], commentNotes);
+  add('comments reply', 'Reply to a comment', '<conversation-id> <parent-id>', ['text'], commentNotes);
+  add(
+    'comments delete',
+    'Delete a comment',
+    '<comment-id>',
+    [],
+    'Deleting a root removes its thread; deleting a reply removes that reply.',
+  );
+  add(
+    'mention search',
+    'Find mention candidates',
+    '[query...]',
+    ['limit'],
+    'Limit is capped at 50; omitted limit uses the extension default.',
+  );
+  add(
+    'mention build',
+    'Build mention insertion text',
+    '<conversation-id>',
+    [],
+    'Returns insertion text; does not edit the webpage composer.',
+  );
+  add(
+    'open',
+    'Resolve or open a saved item destination',
+    reference,
+    ['target', 'launch'],
+    'Targets: ' +
+      [...OPEN_TARGETS].join('|') +
+      '. Without --launch, only resolves the destination. --launch requires an explicit --target.',
+  );
+  add(
+    'link',
+    'Create a verified SyncNos-local citation',
+    reference,
+    ['message-key'],
+    'Returns a clickable url; does not open it.',
+  );
+  add(
+    'capabilities',
+    'Inspect the CLI protocol and browser-required capabilities',
+    '',
+    [],
+    'Offline JSON includes protocolVersion, publicMethods and browserRequired. RPC names are not a second command syntax.',
+    true,
+  );
+
+  for (const provider of SYNC_PROVIDERS) {
+    if (['notion', 'feishu', 'github'].includes(provider)) {
+      const actions =
+        provider === 'github' ? ['status', 'start', 'poll', 'cancel', 'disconnect'] : ['status', 'start', 'disconnect'];
+      for (const action of actions) {
+        const notes =
+          action === 'start'
+            ? 'Starts authentication; complete user approval in the browser and verify auth status. ' +
+              (provider === 'github'
+                ? 'Use returned verificationUri and userCode; poll as needed. Do not expose deviceCode.'
+                : provider === 'notion'
+                  ? 'Manual token connection is a browser settings flow, not a CLI auth command.'
+                  : '')
+            : action === 'disconnect'
+              ? 'Disconnects the existing provider authorization; use only when requested.'
+              : '';
+        add(provider + ' auth ' + action, action + ' ' + provider + ' authentication', '', [], notes);
+      }
+    }
+    add(provider + ' config get', 'Read public ' + provider + ' configuration');
+    const keys = Object.keys(PROVIDER_CONFIG_KEYS[provider]).join('|');
+    add(
+      provider + ' config set',
+      'Change public ' + provider + ' configuration',
+      '<key> <value>',
+      [],
+      'Keys: ' +
+        keys +
+        '. group-by-domain (where supported) accepts true or false. ' +
+        'Do not disclose credentials. Folder changes for GitHub or Obsidian can move managed notes on the next sync.',
+    );
+  }
+  add('notion pages list', 'List accessible Notion destination pages');
+  add(
+    'notion config reset-database',
+    'Reset the managed database binding',
+    '<chat|article|video>',
+    [],
+    'Changes the binding; does not prove successful subsequent sync.',
+  );
+  add('github repos list', 'List accessible GitHub repositories');
+  add('github test', 'Test the configured GitHub connection');
+  add(
+    'github init',
+    'Initialize the configured GitHub destination',
+    '',
+    [],
+    'May write to the configured remote destination.',
+  );
+  add('obsidian test', 'Test the configured Obsidian connection');
+  add('siyuan notebooks list', 'List SiYuan notebooks');
+  add('siyuan docs search', 'Search SiYuan documents', '[keyword...]');
+  add('siyuan test', 'Test the configured SiYuan connection', '', [], 'Set the API token in extension settings.');
+  add(
+    'sync',
+    'Synchronize saved items to a provider',
+    ids,
+    ['to', 'no-wait', 'timeout'],
+    'Required --to: ' +
+      providerChoices +
+      '. Default waits for the exact accepted job ID to reach its terminal state. ' +
+      'Timeout defaults to 600 seconds, capped at 86400. sync_wait_timeout does not cancel the job; check sync status before retrying. Use --no-wait only for requested asynchronous work.',
+  );
+  add(
+    'sync status',
+    'Inspect a provider sync job',
+    '',
+    ['provider'],
+    'Required --provider: ' + providerChoices + '. Verify the expected job ID, not an older terminal result.',
+  );
+  add('settings schema', 'Read public setting keys, types and constraints');
+  add('settings get', 'Read public settings', '[public-key]');
+  add(
+    'settings set',
+    'Change a public setting',
+    '<public-key> <value>',
+    [],
+    'Read settings schema first. Boolean values are true/false; object values are JSON. No private keys.',
+  );
+  for (const format of ['markdown', 'json']) {
+    add(
+      'export ' + format,
+      'Export conversations as ' + format,
+      ids,
+      ['output', 'force'],
+      'Requires --output. Writes a file at the resolved host path and returns metadata, not the entire file in stdout.',
+    );
+  }
+  add(
+    'backup export',
+    'Write a complete local library backup',
+    '',
+    ['output', 'force'],
+    'Requires --output. Returns file metadata; verify the resulting backup.',
+  );
+  add(
+    'backup import',
+    'Restore a local library backup',
+    '<path>',
+    [],
+    'Mutates the selected library; confirm the target and requested restore. Verify actual restored state.',
+  );
+  add(
+    'doctor',
+    'Diagnose CLI installation and browser reachability',
+    '',
+    [],
+    'Offline diagnosis returns healthy, installationHealthy, diagnosis.code and candidateReasons. Candidates are hypotheses, not proven causes. ' +
+      'package_invalid: repair the actual CLI package (preserve a linked dev build). native_host_install_invalid or native_host_not_installed: use install. ' +
+      'protocol_mismatch: align CLI, host and extension versions. extension_unreachable with unhealthy installation: repair registration first. ' +
+      'If healthy but unreachable, inspect the target browser and Local CLI Integration permission. Verify doctor and status after repair.',
+    true,
+  );
+  return commands;
+}
+
+function usage(path, platform) {
+  const commands = commandDefinitions();
+  const exact = commands.find(
+    (item) => item.words.length === path.length && path.every((word, index) => item.words[index] === word),
+  );
+  const descendants = commands.filter(
+    (item) => item.words.length > path.length && path.every((word, index) => item.words[index] === word),
+  );
+  if (path.length && !exact && !descendants.length) {
+    throw codedError('usage_error', 'Unknown help path: ' + path.join(' '), EXIT.usage);
+  }
+  const prefix = ['syncnos', ...path].join(' ');
+  const lines = [
+    exact?.summary ||
+      GROUPS[path.join(' ')] ||
+      (path.length ? 'Manage ' + path.join(' ') : 'SyncNos — access saved browser content from the command line'),
+  ];
+  lines.push(
+    '',
+    'Usage: ' + prefix + (exact ? (exact.operands ? ' ' + exact.operands : '') + ' [options]' : ' <command> [options]'),
+  );
+  if (descendants.length) {
+    const names = [...new Set(descendants.map((item) => item.words[path.length]))];
+    lines.push(
+      '',
+      'Commands:',
+      ...names.map((name) => {
+        const full = [...path, name].join(' ');
+        const item = commands.find((entry) => entry.words.join(' ') === full);
+        return '  ' + name.padEnd(18) + (item?.summary || GROUPS[full] || 'Manage ' + full);
+      }),
+    );
+  }
+  lines.push('', 'Options:', '  -h, --help    Show help without performing an operation.');
+  if (!path.length) lines.push('  --version     Print the actual CLI package version.');
+  if (exact) {
+    for (const name of exact.flags) {
+      const [, , value, description] = FLAGS[name];
+      lines.push('  ' + ('--' + name + (value ? ' ' + value : '')).padEnd(25) + description);
+    }
+    if (exact.flags.includes('browser')) lines.push('  Browser IDs: ' + listBrowserTargets({ platform }).join('|'));
+    if (exact.notes) lines.push('', 'Notes:', '  ' + exact.notes);
+    const examples = {
+      list: ['syncnos list --limit 20'],
+      search: ['syncnos search "example query" --limit 10'],
+      get: ['syncnos get 123'],
+      capture: ['syncnos capture --url https://example.com/article'],
+      'comments add': ['syncnos comments add 123 --text "Example note"'],
+      sync: ['syncnos sync 123 --to notion'],
+      'export markdown': ['syncnos export markdown 123 --output ./article.md'],
+      'backup export': ['syncnos backup export --output ./library.zip'],
+      'settings set': ['syncnos settings schema'],
+      install: ['syncnos install', 'syncnos doctor'],
+    }[path.join(' ')];
+    if (examples) lines.push('', 'Examples:', ...examples.map((line) => '  ' + line));
+  }
+  lines.push(
+    '',
+    'Output:',
+    '  Operational commands return JSON {ok,data,error}; --human is secondary. Errors use error.code and error.extra.',
+    '  Exit codes: 0 success, 2 usage, 3 instance selection, 4 transport, 5 business failure.',
+  );
+  if (!path.length || exact?.flags.includes('instance')) {
+    lines.push(
+      '',
+      'Scope:',
+      '  Browser operations require an online extension with Local CLI Integration enabled.',
+      '  Select explicit --instance, then online preferred instance, then sole online instance. Ambiguity fails; use instances.',
+      '  Verify the final business state before retrying an uncertain mutation. Never read private browser storage directly.',
+    );
+  }
+  if (!path.length)
+    lines.push(
+      '',
+      'Examples:',
+      '  syncnos list --help',
+      '  syncnos notion auth --help',
+      '  syncnos help sync status',
+      '  syncnos doctor',
+      '',
+      'Notes:',
+      '  Use the selected executable help and capabilities. Use -- to end options; for literal dash-prefixed option values use --flag=value.',
+    );
+  return lines.join('\n');
 }
 
 export async function runCli(
@@ -795,13 +1014,13 @@ export async function runCli(
   void stderr;
   let options;
   try {
-    options = parseArgs(argv);
+    options = parseArgs(argv, platform);
   } catch (error) {
-    writeResult(stdout, envelopeError(error.code || 'usage_error', error.message), false);
+    writeResult(stdout, envelopeError(error.exitCode ? error.code : 'usage_error', error.message), false);
     return error.exitCode || EXIT.usage;
   }
-  if (options.command === 'help') {
-    stdout.write(`${usage(platform)}\n`);
+  if (options.help !== undefined) {
+    stdout.write(`${options.help}\n`);
     return EXIT.success;
   }
 
@@ -809,7 +1028,6 @@ export async function runCli(
   const context = { runtimeRoot, homeDir, platform, nodePath, nativeHostPath, configOptions };
   try {
     if (options.command === 'capabilities') {
-      assertAllowedOptions(options, new Set(['human']));
       if (options.positionals.length) {
         throw codedError('usage_error', 'capabilities does not accept positional arguments', EXIT.usage);
       }
@@ -826,7 +1044,6 @@ export async function runCli(
     }
 
     if (options.command === 'install') {
-      assertAllowedOptions(options, new Set(['browser', 'extensionId', 'human']));
       if (options.positionals.length) {
         throw codedError('usage_error', 'install does not accept positional arguments', EXIT.usage);
       }
@@ -891,7 +1108,6 @@ export async function runCli(
     }
 
     if (options.command === 'uninstall') {
-      assertAllowedOptions(options, new Set(['browser', 'human']));
       if (options.positionals.length) {
         throw codedError('usage_error', 'uninstall does not accept positional arguments', EXIT.usage);
       }
@@ -909,7 +1125,6 @@ export async function runCli(
     }
 
     if (options.command === 'instances') {
-      assertAllowedOptions(options, new Set(['setDefault', 'clearDefault', 'human']));
       if (options.positionals.length)
         throw codedError('usage_error', 'instances does not accept positional arguments', EXIT.usage);
       if (options.setDefault && options.clearDefault) {
@@ -936,7 +1151,6 @@ export async function runCli(
     }
 
     if (options.command === 'status') {
-      assertAllowedOptions(options, new Set(['instance', 'human']));
       if (options.positionals.length)
         throw codedError('usage_error', 'status does not accept positional arguments', EXIT.usage);
       const { selected, config } = await selectedInstance(options, context);
@@ -952,7 +1166,6 @@ export async function runCli(
     }
 
     if (options.command === 'revision') {
-      assertAllowedOptions(options, new Set(['instance', 'human']));
       if (options.positionals.length)
         throw codedError('usage_error', 'revision does not accept positional arguments', EXIT.usage);
       const { selected, config } = await selectedInstance(options, context);
@@ -966,7 +1179,6 @@ export async function runCli(
     }
 
     if (options.command === 'list') {
-      assertAllowedOptions(options, new Set(['instance', 'human', 'sourceKey', 'siteKey', 'limit', 'cursor']));
       if (options.positionals.length)
         throw codedError('usage_error', 'list does not accept positional arguments', EXIT.usage);
       const { selected } = await selectedInstance(options, context);
@@ -990,7 +1202,6 @@ export async function runCli(
     }
 
     if (options.command === 'get') {
-      assertAllowedOptions(options, new Set(['instance', 'human', 'messageKey']));
       if (options.positionals.length !== 1)
         throw codedError('usage_error', 'get requires exactly one conversation id or SyncNos URL', EXIT.usage);
       const reference = parseConversationReference(options.positionals[0]);
@@ -1011,7 +1222,6 @@ export async function runCli(
     }
 
     if (options.command === 'link') {
-      assertAllowedOptions(options, new Set(['instance', 'human', 'messageKey']));
       if (options.positionals.length !== 1)
         throw codedError('usage_error', 'link requires exactly one conversation id or SyncNos URL', EXIT.usage);
       const reference = parseConversationReference(options.positionals[0]);
@@ -1047,7 +1257,6 @@ export async function runCli(
     }
 
     if (options.command === 'search') {
-      assertAllowedOptions(options, new Set(['instance', 'human', 'sourceKey', 'siteKey', 'limit', 'after', 'before']));
       const query = options.positionals.join(' ').trim();
       if (!query) throw codedError('usage_error', 'search requires a non-empty query', EXIT.usage);
       const limit = options.limit == null ? 20 : parsePositiveInteger(options.limit, 'limit', { max: 100 });
@@ -1072,7 +1281,6 @@ export async function runCli(
     if (options.command === 'conversation') {
       const action = String(options.positionals[0] || '');
       if (action === 'update-url') {
-        assertAllowedOptions(options, new Set(['instance', 'human', 'mergeExisting']));
         if (options.positionals.length !== 3) {
           throw codedError('usage_error', 'conversation update-url requires a conversation id and URL', EXIT.usage);
         }
@@ -1090,7 +1298,6 @@ export async function runCli(
       }
 
       if (action === 'merge') {
-        assertAllowedOptions(options, new Set(['instance', 'human', 'keep', 'remove']));
         if (options.positionals.length !== 1 || options.keep == null || options.remove == null) {
           throw codedError('usage_error', 'conversation merge requires --keep and --remove', EXIT.usage);
         }
@@ -1106,7 +1313,6 @@ export async function runCli(
       }
 
       if (action === 'delete') {
-        assertAllowedOptions(options, new Set(['instance', 'human']));
         if (options.positionals.length < 2)
           throw codedError('usage_error', 'conversation delete requires at least one conversation id', EXIT.usage);
         const conversationIds = options.positionals
@@ -1119,7 +1325,6 @@ export async function runCli(
       }
 
       if (action === 'backfill-images') {
-        assertAllowedOptions(options, new Set(['instance', 'human']));
         if (options.positionals.length !== 2)
           throw codedError('usage_error', 'conversation backfill-images requires one conversation id', EXIT.usage);
         const conversationId = parsePositiveInteger(options.positionals[1], 'conversation id');
@@ -1137,7 +1342,6 @@ export async function runCli(
     }
 
     if (options.command === 'capture') {
-      assertAllowedOptions(options, new Set(['instance', 'human', 'url']));
       if (options.positionals.length)
         throw codedError('usage_error', 'capture does not accept positional arguments', EXIT.usage);
       let url;
@@ -1166,7 +1370,6 @@ export async function runCli(
     if (options.command === 'comments') {
       const action = String(options.positionals[0] || '');
       if (action === 'list') {
-        assertAllowedOptions(options, new Set(['instance', 'human']));
         if (options.positionals.length !== 2)
           throw codedError('usage_error', 'comments list requires one conversation id', EXIT.usage);
         const conversationId = parsePositiveInteger(options.positionals[1], 'conversation id');
@@ -1176,7 +1379,6 @@ export async function runCli(
         return EXIT.success;
       }
       if (action === 'add') {
-        assertAllowedOptions(options, new Set(['instance', 'human', 'text']));
         if (options.positionals.length !== 2)
           throw codedError('usage_error', 'comments add requires one conversation id and --text', EXIT.usage);
         const conversationId = parsePositiveInteger(options.positionals[1], 'conversation id');
@@ -1188,7 +1390,6 @@ export async function runCli(
         return EXIT.success;
       }
       if (action === 'reply') {
-        assertAllowedOptions(options, new Set(['instance', 'human', 'text']));
         if (options.positionals.length !== 3) {
           throw codedError('usage_error', 'comments reply requires conversation id, parent id, and --text', EXIT.usage);
         }
@@ -1202,7 +1403,6 @@ export async function runCli(
         return EXIT.success;
       }
       if (action === 'delete') {
-        assertAllowedOptions(options, new Set(['instance', 'human']));
         if (options.positionals.length !== 2) {
           throw codedError('usage_error', 'comments delete requires one comment id', EXIT.usage);
         }
@@ -1218,7 +1418,6 @@ export async function runCli(
     if (options.command === 'mention') {
       const action = String(options.positionals[0] || '');
       if (action === 'search') {
-        assertAllowedOptions(options, new Set(['instance', 'human', 'limit']));
         const query = options.positionals.slice(1).join(' ').trim();
         const limit = options.limit == null ? undefined : parsePositiveInteger(options.limit, 'limit', { max: 50 });
         const { selected } = await selectedInstance(options, context);
@@ -1227,7 +1426,6 @@ export async function runCli(
         return EXIT.success;
       }
       if (action === 'build') {
-        assertAllowedOptions(options, new Set(['instance', 'human']));
         if (options.positionals.length !== 2)
           throw codedError('usage_error', 'mention build requires one conversation id', EXIT.usage);
         const conversationId = parsePositiveInteger(options.positionals[1], 'conversation id');
@@ -1240,7 +1438,6 @@ export async function runCli(
     }
 
     if (options.command === 'open') {
-      assertAllowedOptions(options, new Set(['instance', 'human', 'target', 'launch']));
       if (options.positionals.length !== 1) {
         throw codedError('usage_error', 'open requires exactly one conversation id or SyncNos URL', EXIT.usage);
       }
@@ -1260,7 +1457,6 @@ export async function runCli(
     }
 
     if (options.command === 'settings') {
-      assertAllowedOptions(options, new Set(['instance', 'human']));
       const action = String(options.positionals[0] || '');
       if (action === 'schema') {
         if (options.positionals.length !== 1) {
@@ -1312,7 +1508,6 @@ export async function runCli(
     }
 
     if (options.command === 'export') {
-      assertAllowedOptions(options, new Set(['instance', 'human', 'output', 'force']));
       const format = String(options.positionals[0] || '')
         .trim()
         .toLowerCase();
@@ -1341,7 +1536,6 @@ export async function runCli(
         .trim()
         .toLowerCase();
       if (action === 'export') {
-        assertAllowedOptions(options, new Set(['instance', 'human', 'output', 'force']));
         if (options.positionals.length !== 1) {
           throw codedError('usage_error', 'backup export accepts no positional path', EXIT.usage);
         }
@@ -1355,7 +1549,6 @@ export async function runCli(
         return EXIT.success;
       }
       if (action === 'import') {
-        assertAllowedOptions(options, new Set(['instance', 'human']));
         if (options.positionals.length !== 2) {
           throw codedError('usage_error', 'backup import requires exactly one input path', EXIT.usage);
         }
@@ -1377,7 +1570,7 @@ export async function runCli(
       options.command === 'siyuan'
     ) {
       const provider = options.command;
-      assertAllowedOptions(options, new Set(['instance', 'human']));
+
       const section = String(options.positionals[0] || '');
       const action = String(options.positionals[1] || '');
       let selectedPromise = null;
@@ -1469,7 +1662,6 @@ export async function runCli(
 
     if (options.command === 'sync') {
       if (String(options.positionals[0] || '') === 'status') {
-        assertAllowedOptions(options, new Set(['instance', 'human', 'provider']));
         if (options.positionals.length !== 1 || !options.provider) {
           throw codedError('usage_error', 'sync status requires --provider', EXIT.usage);
         }
@@ -1480,7 +1672,6 @@ export async function runCli(
         return EXIT.success;
       }
 
-      assertAllowedOptions(options, new Set(['instance', 'human', 'to', 'noWait', 'timeout']));
       if (!options.to || !options.positionals.length) {
         throw codedError('usage_error', 'sync requires conversation ids and --to', EXIT.usage);
       }
@@ -1507,7 +1698,6 @@ export async function runCli(
     }
 
     if (options.command === 'stats') {
-      assertAllowedOptions(options, new Set(['instance', 'human']));
       if (options.positionals.length)
         throw codedError('usage_error', 'stats does not accept positional arguments', EXIT.usage);
       const { selected } = await selectedInstance(options, context);
@@ -1517,7 +1707,6 @@ export async function runCli(
     }
 
     if (options.command === 'doctor') {
-      assertAllowedOptions(options, new Set(['human']));
       if (options.positionals.length)
         throw codedError('usage_error', 'doctor does not accept positional arguments', EXIT.usage);
       const [discovery, config, installation] = await Promise.all([

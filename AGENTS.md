@@ -93,8 +93,11 @@ collectors -> services/shared
   Exact read/mutation 使用 CLI 返回的 conversation/comment identity；
   实例缺失或歧义必须 fail closed。
 - Agent 只表达业务意图，不要求它选择 IndexedDB、runtime message、Native Messaging manifest/Registry
-  path、IPC frame 或其它内部 routing。公开能力与参数以 `syncnos --help`、`syncnos capabilities`、
+  path、IPC frame 或其它内部 routing。公开能力与参数以实际执行版本的 `syncnos --help`、各级子命令帮助、`syncnos capabilities`、
   `syncnos settings schema` 为真源；本机安装/连接诊断统一走 `doctor`。
+- CLI 帮助遵循渐进式发现：根级总览、分组、具体命令。命令定义与允许选项、帮助共用 owner，
+  修改参数或输出契约时同步更新帮助和实际 executable tests。帮助与版本必须在实例发现、
+  安装、连接及业务副作用前返回，不依赖在线浏览器；错误帮助路径非零退出。
 - Machine-safe 成功与失败都通过 stdout 的 JSON envelope 返回，
   错误必须有稳定 `error.code` 和必要的结构化 `error.extra`；未来若增加纯诊断文本，
   不得污染 machine stdout。大文件通过 path/file-transfer 契约交付，不把 ZIP/Base64 打到终端。
@@ -106,9 +109,8 @@ collectors -> services/shared
 ## Repository Skill 规范
 
 - `skills/syncnos/SKILL.md` 与 `skills/syncnos-zh/SKILL.md` 是给 AI **使用 `syncnos`** 的运行说明，
-  不是开发者设计文档。正文只保留会直接影响正确调用的内容：`--help` / `capabilities` 路由、
-  JSON/error 解释、instance 选择、state-changing command 的授权/等待/read-back，
-  以及 installation/browser-required 分支。
+  不是开发者设计文档。正文只保留稳定的发现、实例选择、结果验证和浏览器交接原则；
+  具体命令、参数、安装、诊断、同步和输出契约以实际 CLI 帮助为准，不在 Skill 重复维护。
 - 不在 Skill 复制架构、IndexedDB/schema、内部 RPC/frame/type、浏览器矩阵与具体 manifest/Registry
   path、实现历史、task/commit 或测试清单。内部边界只有在调用者不知道它就会误用 CLI
   时才保留最短规则；动态命令面由 CLI 自己输出，长期实现事实回到仓库 canonical docs/source。
