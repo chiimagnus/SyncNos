@@ -32,6 +32,7 @@ import {
 } from '@services/cli/cli-integration';
 import { storageOnChanged } from '@services/shared/storage';
 import { permissionsOnRemoved } from '@platform/webext/permissions';
+import { create as createAlarm, clear as clearAlarm, isAlarmsAvailable, onAlarm } from '@platform/alarms/alarms';
 import {
   connectNativeHost,
   readExtensionRuntimeMetadata,
@@ -70,7 +71,10 @@ const NATIVE_HOST_NAME = contract.nativeHostName;
 const HOST_TO_EXTENSION_MAX_BYTES = contract.nativeMessaging.hostToExtensionMaxBytes;
 const EXTENSION_TO_HOST_MAX_BYTES = contract.nativeMessaging.extensionToHostMaxBytes;
 const PUBLIC_METHODS = new Set<string>(contract.publicMethods);
+const NATIVE_HANDSHAKE_TIMEOUT_MS = 15_000;
 const NATIVE_RECONNECT_DELAY_MS = 5_000;
+const NATIVE_RECONNECT_MAX_DELAY_MS = 60_000;
+const NATIVE_RECONNECT_ALARM = 'syncnos_native_host_reconnect';
 const COMMENT_INVARIANT_CODES = new Set([
   'parent_not_found',
   'parent_not_root',
@@ -160,11 +164,17 @@ export function startCliNativeBridge(router: Router, deps: BridgeDeps = DEFAULT_
   let port: NativeMessagingPort | null = null;
   let connectGeneration = 0;
   let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  let reconnectDelayMs = NATIVE_RECONNECT_DELAY_MS;
+  let reconnectAlarmPending = false;
+  let disposePort: ((reason?: string) => void) | null = null;
 
   const disconnectCurrentPort = () => {
     const current = port;
     port = null;
     connectGeneration += 1;
+    const abortTransfers = disposePort;
+    disposePort = null;
+    abortTransfers?.();
     if (!current) return;
     try {
       current.disconnect();
@@ -173,21 +183,44 @@ export function startCliNativeBridge(router: Router, deps: BridgeDeps = DEFAULT_
     }
   };
 
-  const clearReconnectTimer = () => {
-    if (reconnectTimer == null) return;
-    clearTimeout(reconnectTimer);
+  const clearReconnect = () => {
+    if (reconnectTimer != null) clearTimeout(reconnectTimer);
     reconnectTimer = null;
+    reconnectAlarmPending = false;
+    if (isAlarmsAvailable()) void clearAlarm(NATIVE_RECONNECT_ALARM).catch(() => {});
   };
 
   const scheduleReconnect = () => {
-    if (stopped || port || reconnectTimer != null) return;
-    reconnectTimer = setTimeout(() => {
-      reconnectTimer = null;
-      void reconcile().catch(() => scheduleReconnect());
-    }, NATIVE_RECONNECT_DELAY_MS);
+    if (stopped || port || reconnectTimer != null || reconnectAlarmPending) return;
+    const delay = reconnectDelayMs;
+    reconnectDelayMs = Math.min(delay * 2, NATIVE_RECONNECT_MAX_DELAY_MS);
+    const generation = connectGeneration;
+    const scheduleTimer = () => {
+      if (stopped || generation !== connectGeneration || port || reconnectTimer != null) return;
+      reconnectTimer = setTimeout(() => {
+        reconnectTimer = null;
+        void reconcile();
+      }, delay);
+    };
+    if (!isAlarmsAvailable()) {
+      scheduleTimer();
+      return;
+    }
+    // A timer alone cannot wake a suspended MV3 service worker.
+    reconnectAlarmPending = true;
+    void createAlarm(NATIVE_RECONNECT_ALARM, { when: Date.now() + delay })
+      .then((created) => {
+        if (!created) throw new Error('native reconnect alarm unavailable');
+      })
+      .catch(() => {
+        if (generation !== connectGeneration || !reconnectAlarmPending) return;
+        reconnectAlarmPending = false;
+        scheduleTimer();
+      });
   };
 
-  const recoverConnection = () => {
+  const recoverConnection = (failedPort: NativeMessagingPort) => {
+    if (port !== failedPort) return;
     disconnectCurrentPort();
     scheduleReconnect();
   };
@@ -906,12 +939,37 @@ export function startCliNativeBridge(router: Router, deps: BridgeDeps = DEFAULT_
       ackTimeoutMs: contract.fileTransfer.ackTimeoutMs,
       postFrame: (frame) => safePost(nextPort, frame),
     });
+    const connectedAt = Date.now();
+    let handshakeAccepted = false;
+    const handshakeTimer = setTimeout(() => recoverConnection(nextPort), NATIVE_HANDSHAKE_TIMEOUT_MS);
+    const acceptHandshake = () => {
+      if (handshakeAccepted) return;
+      handshakeAccepted = true;
+      clearTimeout(handshakeTimer);
+      clearReconnect();
+    };
+    disposePort = (reason) => {
+      clearTimeout(handshakeTimer);
+      fileTransfer.abortAll(new Error(reason ? `native_host_disconnected: ${reason}` : 'native_host_disconnected'));
+    };
     const onMessage = (message: unknown) => {
       if (stopped || port !== nextPort) return;
       const frame = message as any;
-      if (frame?.kind !== FRAMES.rpcRequest) {
-        void fileTransfer.handleFrame(frame).catch(() => recoverConnection());
+      if (frame?.kind === FRAMES.helloAck) {
+        if (frame.ok === true && frame.protocolVersion === PROTOCOL_VERSION) {
+          acceptHandshake();
+        } else {
+          recoverConnection(nextPort);
+        }
         return;
+      }
+      if (frame?.kind !== FRAMES.rpcRequest) {
+        void fileTransfer.handleFrame(frame).catch(() => recoverConnection(nextPort));
+        return;
+      }
+      if (frame.protocolVersion === PROTOCOL_VERSION) {
+        acceptHandshake();
+        reconnectDelayMs = NATIVE_RECONNECT_DELAY_MS;
       }
       void handleRpcRequest(nextPort, frame, seenRequestIds, fileTransfer).catch((error) => {
         const requestId = validRequestId(frame?.requestId) ? frame.requestId : '';
@@ -929,17 +987,21 @@ export function startCliNativeBridge(router: Router, deps: BridgeDeps = DEFAULT_
             ),
           );
         } catch (_postError) {
-          recoverConnection();
+          recoverConnection(nextPort);
         }
       });
     };
-    const onDisconnect = () => {
-      fileTransfer.abortAll(new Error('native_host_disconnected'));
-      if (port === nextPort) {
-        port = null;
-        connectGeneration += 1;
-        scheduleReconnect();
+    const onDisconnect = (reason?: string) => {
+      if (port !== nextPort) return;
+      if (handshakeAccepted && Date.now() - connectedAt >= NATIVE_RECONNECT_MAX_DELAY_MS) {
+        reconnectDelayMs = NATIVE_RECONNECT_DELAY_MS;
       }
+      port = null;
+      connectGeneration += 1;
+      const abortTransfers = disposePort;
+      disposePort = null;
+      abortTransfers?.(reason);
+      scheduleReconnect();
     };
 
     nextPort.onMessage.addListener(onMessage);
@@ -958,33 +1020,32 @@ export function startCliNativeBridge(router: Router, deps: BridgeDeps = DEFAULT_
   async function reconcile() {
     if (stopped || port) return;
     const generation = connectGeneration;
-    const enabled = await deps.readCliIntegrationEnabled();
-    if (stopped || generation !== connectGeneration || !enabled) return;
-
-    const capability = await deps.readCliIntegrationCapability();
-    if (stopped || generation !== connectGeneration) return;
-    if (!capability.permissionGranted) {
-      await deps.disableCliIntegrationAfterPermissionRemoval().catch(() => {});
-      return;
-    }
-
-    let nextPort: NativeMessagingPort;
     try {
-      nextPort = deps.connectNativeHost(NATIVE_HOST_NAME);
-    } catch (_error) {
-      scheduleReconnect();
-      return;
-    }
-    if (stopped || generation !== connectGeneration) {
-      try {
-        nextPort.disconnect();
-      } catch (_error) {
-        // ignore
+      const enabled = await deps.readCliIntegrationEnabled();
+      if (stopped || generation !== connectGeneration) return;
+      if (!enabled) {
+        clearReconnect();
+        return;
       }
-      return;
+
+      const capability = await deps.readCliIntegrationCapability();
+      if (stopped || generation !== connectGeneration || port) return;
+      if (capability.permissionGranted === null) {
+        scheduleReconnect();
+        return;
+      }
+      if (!capability.permissionGranted) {
+        clearReconnect();
+        await deps.disableCliIntegrationAfterPermissionRemoval();
+        return;
+      }
+
+      const nextPort = deps.connectNativeHost(NATIVE_HOST_NAME);
+      port = nextPort;
+      void attachPort(nextPort, generation).catch(() => recoverConnection(nextPort));
+    } catch (_error) {
+      if (generation === connectGeneration) scheduleReconnect();
     }
-    port = nextPort;
-    void attachPort(nextPort, generation).catch(() => recoverConnection());
   }
 
   const removeStorageListener = deps.storageOnChanged((changes, areaName) => {
@@ -992,24 +1053,33 @@ export function startCliNativeBridge(router: Router, deps: BridgeDeps = DEFAULT_
     if (!Object.prototype.hasOwnProperty.call(changes, CLI_INTEGRATION_ENABLED_STORAGE_KEY)) return;
     const enabled = changes[CLI_INTEGRATION_ENABLED_STORAGE_KEY]?.newValue === true;
     if (!enabled) {
-      clearReconnectTimer();
+      clearReconnect();
       disconnectCurrentPort();
       return;
     }
-    clearReconnectTimer();
+    if (port) return;
+    clearReconnect();
+    reconnectDelayMs = NATIVE_RECONNECT_DELAY_MS;
     connectGeneration += 1;
-    void reconcile().catch(() => scheduleReconnect());
+    void reconcile();
   });
 
   const removePermissionListener = deps.permissionsOnRemoved((change) => {
     if (stopped || !Array.isArray(change?.permissions) || !change.permissions.includes(NATIVE_MESSAGING_PERMISSION))
       return;
-    clearReconnectTimer();
+    clearReconnect();
     disconnectCurrentPort();
     void deps.disableCliIntegrationAfterPermissionRemoval().catch(() => {});
   });
 
-  void reconcile().catch(() => scheduleReconnect());
+  const removeAlarmListener = onAlarm((alarm) => {
+    if (alarm.name !== NATIVE_RECONNECT_ALARM || stopped) return;
+    reconnectAlarmPending = false;
+    if (port || reconnectTimer != null) return;
+    void reconcile();
+  });
+
+  void reconcile();
 
   return {
     stop() {
@@ -1017,7 +1087,8 @@ export function startCliNativeBridge(router: Router, deps: BridgeDeps = DEFAULT_
       stopped = true;
       removeStorageListener();
       removePermissionListener();
-      clearReconnectTimer();
+      removeAlarmListener();
+      clearReconnect();
       disconnectCurrentPort();
     },
   };

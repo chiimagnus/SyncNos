@@ -5,7 +5,7 @@ export type NativeMessagingPort = {
     addListener: (listener: (message: unknown) => void) => void;
   };
   onDisconnect: {
-    addListener: (listener: () => void) => void;
+    addListener: (listener: (error?: string) => void) => void;
   };
 };
 
@@ -40,7 +40,22 @@ export function connectNativeHost(hostName: string): NativeMessagingPort {
   if (!name) throw new Error('native host name is required');
   const runtime = runtimeApi();
   if (!runtime?.connectNative) throw new Error('runtime.connectNative unavailable');
-  return runtime.connectNative(name) as NativeMessagingPort;
+  const port = runtime.connectNative(name);
+  return {
+    postMessage: (message) => port.postMessage(message),
+    disconnect: () => port.disconnect(),
+    onMessage: port.onMessage,
+    onDisconnect: {
+      addListener(listener) {
+        port.onDisconnect.addListener(() => {
+          // Chromium exposes lastError only during this callback; Firefox uses Port.error.
+          const runtimeError = runtime.lastError;
+          const error = runtimeError?.message || port.error?.message;
+          listener(error == null ? undefined : String(error));
+        });
+      },
+    },
+  };
 }
 
 export function readExtensionRuntimeMetadata(): ExtensionRuntimeMetadata {

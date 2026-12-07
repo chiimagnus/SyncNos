@@ -13,7 +13,7 @@ export const NATIVE_MESSAGING_PERMISSION = 'nativeMessaging';
 
 export type CliIntegrationCapability = {
   available: boolean;
-  permissionGranted: boolean;
+  permissionGranted: boolean | null;
 };
 
 let instanceIdPromise: Promise<string> | null = null;
@@ -28,7 +28,7 @@ function isCliIntegrationAvailable(): boolean {
 export async function readCliIntegrationCapability(): Promise<CliIntegrationCapability> {
   const available = isCliIntegrationAvailable();
   const permissionGranted = available
-    ? await permissionsContains([NATIVE_MESSAGING_PERMISSION]).catch(() => false)
+    ? await permissionsContains([NATIVE_MESSAGING_PERMISSION]).catch(() => null)
     : false;
   return { available, permissionGranted };
 }

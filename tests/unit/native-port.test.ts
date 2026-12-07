@@ -1,6 +1,7 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
+  connectNativeHost,
   detectNativeMessagingBrowserFamily,
   readExtensionRuntimeMetadata,
 } from '@platform/native-messaging/native-port';
@@ -35,6 +36,44 @@ describe('Native Messaging browser metadata', () => {
   ])('classifies %s without treating Safari as Chromium', (userAgent, expected) => {
     setUserAgent(userAgent);
     expect(detectNativeMessagingBrowserFamily()).toBe(expected);
+  });
+
+  it('reads Chromium lastError synchronously during native disconnection', () => {
+    let onDisconnect!: () => void;
+    const lastError = vi.fn(() => ({ message: 'Specified native messaging host not found.' }));
+    const port = { onDisconnect: { addListener: (listener: () => void) => (onDisconnect = listener) } };
+    (globalThis as any).browser = undefined;
+    (globalThis as any).chrome = {
+      runtime: {
+        connectNative: () => port,
+        get lastError() {
+          return lastError();
+        },
+      },
+    };
+    const listener = vi.fn();
+    connectNativeHost('app.syncnos.cli').onDisconnect.addListener(listener);
+    expect(lastError).not.toHaveBeenCalled();
+    onDisconnect();
+    expect(lastError).toHaveBeenCalledTimes(1);
+    expect(listener).toHaveBeenCalledWith('Specified native messaging host not found.');
+  });
+
+  it('reads Firefox Port.error on disconnection', () => {
+    let onDisconnect!: () => void;
+    (globalThis as any).chrome = undefined;
+    (globalThis as any).browser = {
+      runtime: {
+        connectNative: () => ({
+          error: { message: 'native application exited' },
+          onDisconnect: { addListener: (listener: () => void) => (onDisconnect = listener) },
+        }),
+      },
+    };
+    const listener = vi.fn();
+    connectNativeHost('app.syncnos.cli').onDisconnect.addListener(listener);
+    onDisconnect();
+    expect(listener).toHaveBeenCalledWith('native application exited');
   });
 
   it('returns extension metadata for a supported Chromium runtime', () => {

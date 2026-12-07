@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { chmod, lstat, mkdtemp, readFile } from 'node:fs/promises';
+import { chmod, lstat, mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -371,15 +371,18 @@ describe('macOS CLI native host installer', () => {
     });
   });
 
-  it('uses shell-safe absolute paths and launches with an empty PATH', async () => {
+  it.each([false, true])('launches with an empty PATH (overlong socket path=%s)', async (overlong) => {
     expect(shellQuote("/tmp/a'b")).toBe("'/tmp/a'\"'\"'b'");
     const homeDir = await tempHome();
-    const runtimeRoot = await mkdtemp(join(tmpdir(), 'syncnos-installer-runtime-'));
+    const shortRoot = await mkdtemp('/tmp/sni-');
+    const runtimeRoot = overlong ? join(shortRoot, 'x'.repeat(100)) : shortRoot;
+    if (overlong) await mkdir(runtimeRoot);
     const installed = await installNativeHost({ browser: 'chrome', homeDir, platform: 'darwin' });
     const child = spawn(installed.launcherPath, [], {
       env: { ...process.env, HOME: homeDir, PATH: '', TMPDIR: runtimeRoot },
       stdio: ['pipe', 'pipe', 'pipe'],
     });
+    const exited = new Promise<void>((resolve) => child.once('exit', () => resolve()));
     const parser = new NativeMessageParser();
     const messages: any[] = [];
     let stderr = '';
@@ -401,11 +404,32 @@ describe('macOS CLI native host installer', () => {
         }
       });
     });
-    child.stdin.write(encodeNativeMessage({ kind: contract.frames.hello, protocolVersion: contract.protocolVersion }));
-    await gotAck;
-    expect(messages[0]).toMatchObject({ kind: contract.frames.helloAck, ok: true });
-    expect(stderr).toBe('');
-    child.stdin.end();
-    await new Promise<void>((resolve) => child.once('exit', () => resolve()));
+    child.stdin.write(
+      encodeNativeMessage({
+        kind: contract.frames.hello,
+        protocolVersion: contract.protocolVersion,
+        cliInstanceId: 'installer-smoke',
+        runtimeId: 'installer-runtime',
+        browserFamily: 'chromium',
+        extensionVersion: '1.0.0',
+      }),
+    );
+    try {
+      await gotAck;
+      expect(messages[0]).toMatchObject({ kind: contract.frames.helloAck, ok: !overlong });
+      if (overlong) {
+        expect(messages[0].error).toMatchObject({ code: 'native_host_ipc_start_failed' });
+        expect(messages[0].error.message).toMatch(/socket path/i);
+      } else {
+        expect(stderr).toBe('');
+      }
+    } finally {
+      child.stdin.end();
+      await exited;
+      await Promise.all([
+        rm(shortRoot, { recursive: true, force: true }),
+        rm(homeDir, { recursive: true, force: true }),
+      ]);
+    }
   });
 });

@@ -476,7 +476,9 @@ export function useSettingsSceneController(args: UseSettingsSceneControllerArgs)
 
   const applyCliIntegrationStatus = useCallback((enabled: boolean, capability: CliIntegrationCapability) => {
     setCliIntegrationAvailable(capability.available === true);
-    setCliIntegrationEnabled(enabled === true && capability.permissionGranted === true);
+    if (!enabled || capability.permissionGranted !== null) {
+      setCliIntegrationEnabled(enabled && capability.permissionGranted === true);
+    }
   }, []);
 
   const isPopup = useMemo(() => isPopupUi(), []);
@@ -1015,7 +1017,7 @@ export function useSettingsSceneController(args: UseSettingsSceneControllerArgs)
         } else {
           void readCliIntegrationCapability()
             .then((capability) => applyCliIntegrationStatus(true, capability))
-            .catch(() => setCliIntegrationEnabled(false));
+            .catch(() => {});
         }
       }
       if (Object.prototype.hasOwnProperty.call(changes, 'ai_chat_auto_save_enabled')) {

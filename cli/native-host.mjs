@@ -123,6 +123,7 @@ export function createNativeHostProtocol({
   requestTimeoutMs = 60_000,
 } = {}) {
   let closed = false;
+  let helloStarted = false;
   let helloAccepted = false;
   const pending = new Map();
   const ackWaiters = new Map();
@@ -437,23 +438,28 @@ export function createNativeHostProtocol({
   const handleMessage = async (message) => {
     if (closed || !message || typeof message !== 'object') return;
     if (message.kind === contract.frames.hello) {
-      const compatible = Number(message.protocolVersion) === contract.protocolVersion;
-      helloAccepted = compatible;
-      await write({
-        kind: contract.frames.helloAck,
-        protocolVersion: contract.protocolVersion,
-        ok: compatible,
-        error: compatible ? null : { code: 'protocol_mismatch', message: 'CLI protocol version mismatch' },
-      });
-      if (compatible) {
-        try {
-          await onHello(message);
-        } catch (error) {
-          helloAccepted = false;
-          close(error instanceof Error ? error : new Error(String(error || 'native_host_ipc_start_failed')));
-          throw error;
-        }
+      if (helloStarted) return;
+      helloStarted = true;
+      const ack = (ok, error = null) =>
+        write({ kind: contract.frames.helloAck, protocolVersion: contract.protocolVersion, ok, error });
+      if (Number(message.protocolVersion) !== contract.protocolVersion) {
+        await ack(false, { code: 'protocol_mismatch', message: 'CLI protocol version mismatch' });
+        return;
       }
+      try {
+        await onHello(message);
+      } catch (error) {
+        const failure = error instanceof Error ? error : new Error(String(error || 'native_host_ipc_start_failed'));
+        try {
+          if (!closed) await ack(false, { code: 'native_host_ipc_start_failed', message: failure.message });
+        } finally {
+          close(failure);
+        }
+        throw failure;
+      }
+      if (closed) return;
+      helloAccepted = true;
+      await ack(true);
       return;
     }
 
