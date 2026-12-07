@@ -71,6 +71,7 @@ const NATIVE_HOST_NAME = contract.nativeHostName;
 const HOST_TO_EXTENSION_MAX_BYTES = contract.nativeMessaging.hostToExtensionMaxBytes;
 const EXTENSION_TO_HOST_MAX_BYTES = contract.nativeMessaging.extensionToHostMaxBytes;
 const PUBLIC_METHODS = new Set<string>(contract.publicMethods);
+const NATIVE_HANDSHAKE_TIMEOUT_MS = 15_000;
 const NATIVE_RECONNECT_DELAY_MS = 5_000;
 const NATIVE_RECONNECT_MAX_DELAY_MS = 60_000;
 const NATIVE_RECONNECT_ALARM = 'syncnos_native_host_reconnect';
@@ -165,14 +166,14 @@ export function startCliNativeBridge(router: Router, deps: BridgeDeps = DEFAULT_
   let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   let reconnectDelayMs = NATIVE_RECONNECT_DELAY_MS;
   let reconnectAlarmPending = false;
-  let abortPortTransfers: ((reason?: string) => void) | null = null;
+  let disposePort: ((reason?: string) => void) | null = null;
 
   const disconnectCurrentPort = () => {
     const current = port;
     port = null;
     connectGeneration += 1;
-    const abortTransfers = abortPortTransfers;
-    abortPortTransfers = null;
+    const abortTransfers = disposePort;
+    disposePort = null;
     abortTransfers?.();
     if (!current) return;
     try {
@@ -940,15 +941,23 @@ export function startCliNativeBridge(router: Router, deps: BridgeDeps = DEFAULT_
     });
     const connectedAt = Date.now();
     let handshakeAccepted = false;
-    abortPortTransfers = (reason) =>
+    const handshakeTimer = setTimeout(() => recoverConnection(nextPort), NATIVE_HANDSHAKE_TIMEOUT_MS);
+    const acceptHandshake = () => {
+      if (handshakeAccepted) return;
+      handshakeAccepted = true;
+      clearTimeout(handshakeTimer);
+      clearReconnect();
+    };
+    disposePort = (reason) => {
+      clearTimeout(handshakeTimer);
       fileTransfer.abortAll(new Error(reason ? `native_host_disconnected: ${reason}` : 'native_host_disconnected'));
+    };
     const onMessage = (message: unknown) => {
       if (stopped || port !== nextPort) return;
       const frame = message as any;
       if (frame?.kind === FRAMES.helloAck) {
         if (frame.ok === true && frame.protocolVersion === PROTOCOL_VERSION) {
-          handshakeAccepted = true;
-          clearReconnect();
+          acceptHandshake();
         } else {
           recoverConnection(nextPort);
         }
@@ -958,7 +967,10 @@ export function startCliNativeBridge(router: Router, deps: BridgeDeps = DEFAULT_
         void fileTransfer.handleFrame(frame).catch(() => recoverConnection(nextPort));
         return;
       }
-      if (frame.protocolVersion === PROTOCOL_VERSION) reconnectDelayMs = NATIVE_RECONNECT_DELAY_MS;
+      if (frame.protocolVersion === PROTOCOL_VERSION) {
+        acceptHandshake();
+        reconnectDelayMs = NATIVE_RECONNECT_DELAY_MS;
+      }
       void handleRpcRequest(nextPort, frame, seenRequestIds, fileTransfer).catch((error) => {
         const requestId = validRequestId(frame?.requestId) ? frame.requestId : '';
         const code = String(error?.code || 'rpc_internal_error').trim() || 'rpc_internal_error';
@@ -986,8 +998,8 @@ export function startCliNativeBridge(router: Router, deps: BridgeDeps = DEFAULT_
       }
       port = null;
       connectGeneration += 1;
-      const abortTransfers = abortPortTransfers;
-      abortPortTransfers = null;
+      const abortTransfers = disposePort;
+      disposePort = null;
       abortTransfers?.(reason);
       scheduleReconnect();
     };

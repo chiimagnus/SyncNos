@@ -1259,6 +1259,7 @@ describe('CLI Native Messaging bridge', () => {
 
     const second = createHarness();
     await waitForPosted(second, 1);
+    second.fakePort.emitMessage({ kind: 'hello-ack', protocolVersion: 1, ok: true });
     vi.useFakeTimers();
     try {
       second.fakePort.emitDisconnect();
@@ -1275,6 +1276,7 @@ describe('CLI Native Messaging bridge', () => {
   it('backs off repeated asynchronous disconnects and resets after a working RPC', async () => {
     const harness = createHarness();
     await waitForPosted(harness, 1);
+    harness.fakePort.emitMessage({ kind: 'hello-ack', protocolVersion: 1, ok: true });
     vi.useFakeTimers();
     try {
       let attempts = 1;
@@ -1295,6 +1297,46 @@ describe('CLI Native Messaging bridge', () => {
       harness.fakePort.emitDisconnect();
       await vi.advanceTimersByTimeAsync(5_000);
       expect(harness.connectNativeHost).toHaveBeenCalledTimes(attempts + 1);
+    } finally {
+      harness.controller.stop();
+      vi.useRealTimers();
+    }
+  });
+
+  it('recovers when the host keeps its port open but never finishes the handshake', async () => {
+    vi.useFakeTimers();
+    const harness = createHarness();
+    try {
+      await vi.advanceTimersByTimeAsync(0);
+      expect(harness.connectNativeHost).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(14_999);
+      expect(harness.fakePort.disconnect).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(harness.fakePort.disconnect).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(harness.connectNativeHost).toHaveBeenCalledTimes(2);
+      harness.fakePort.emitMessage({ kind: 'hello-ack', protocolVersion: 1, ok: true });
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(harness.connectNativeHost).toHaveBeenCalledTimes(2);
+      expect(harness.fakePort.disconnect).toHaveBeenCalledTimes(1);
+    } finally {
+      harness.controller.stop();
+      vi.useRealTimers();
+    }
+  });
+
+  it.each(['stop', 'permission'])('cancels a pending handshake and all retries on %s', async (action) => {
+    vi.useFakeTimers();
+    const harness = createHarness();
+    try {
+      await vi.advanceTimersByTimeAsync(0);
+      expect(harness.connectNativeHost).toHaveBeenCalledTimes(1);
+      if (action === 'stop') harness.controller.stop();
+      else harness.removePermission(['nativeMessaging']);
+      await vi.advanceTimersByTimeAsync(600_000);
+      expect(harness.connectNativeHost).toHaveBeenCalledTimes(1);
+      expect(harness.fakePort.disconnect).toHaveBeenCalledTimes(1);
+      expect(vi.getTimerCount()).toBe(0);
     } finally {
       harness.controller.stop();
       vi.useRealTimers();

@@ -47,6 +47,7 @@
 - 列表首次读取与后续筛选读取分别受 generation 约束；旧请求失效不能阻塞最新读取的完成。
 - CLI Native Host 不可达时，检查实际浏览器注册路径与扩展 ID。连接失败由浏览器 alarm
   唤醒并退避重连；旧 Port 的异步失败不得断开新 Port，权限读取失败不等于权限已撤销。
+  Hello 成功响应必须晚于本机 IPC 启动；握手超时会关闭该 Port 并重新连接。
 - Extension reload / update 后，后台会主动向现有 HTTP(S) 标签页注入当前 content bundle；
   missing receiver 重试只是兜底，不应作为唯一恢复入口。
 - 页面内长期 UI 与 listener 必须归属同一个 content-script lifecycle：新 generation 先通知旧

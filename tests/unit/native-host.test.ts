@@ -112,6 +112,69 @@ describe('native host framing', () => {
     await expect(pending).rejects.toMatchObject({ code: 'native_host_client_disconnected' });
   });
 
+  it('acknowledges hello only after IPC startup and does not start it twice', async () => {
+    const written: any[] = [];
+    let finish!: () => void;
+    const onHello = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          finish = resolve;
+        }),
+    );
+    const protocol = createNativeHostProtocol({ write: async (frame: unknown) => written.push(frame), onHello });
+    const hello = { kind: contract.frames.hello, protocolVersion: contract.protocolVersion };
+    const starting = protocol.handleMessage(hello);
+    await protocol.handleMessage(hello);
+    expect(onHello).toHaveBeenCalledTimes(1);
+    expect(protocol.isReady()).toBe(false);
+    expect(written).toEqual([]);
+    finish();
+    await starting;
+    expect(protocol.isReady()).toBe(true);
+    expect(written).toHaveLength(1);
+    expect(written[0]).toMatchObject({ kind: contract.frames.helloAck, ok: true });
+  });
+
+  it('reports IPC startup failure rather than sending a false successful hello', async () => {
+    const written: any[] = [];
+    const protocol = createNativeHostProtocol({
+      write: async (frame: unknown) => written.push(frame),
+      onHello: async () => {
+        throw new Error('endpoint unavailable');
+      },
+    });
+    await expect(
+      protocol.handleMessage({ kind: contract.frames.hello, protocolVersion: contract.protocolVersion }),
+    ).rejects.toThrow('endpoint unavailable');
+    expect(protocol.isReady()).toBe(false);
+    expect(protocol.isClosed()).toBe(true);
+    expect(written).toEqual([
+      expect.objectContaining({
+        kind: contract.frames.helloAck,
+        ok: false,
+        error: { code: 'native_host_ipc_start_failed', message: 'endpoint unavailable' },
+      }),
+    ]);
+  });
+
+  it('does not acknowledge an IPC startup completed after the host closed', async () => {
+    const written: any[] = [];
+    let finish!: () => void;
+    const protocol = createNativeHostProtocol({
+      write: async (frame: unknown) => written.push(frame),
+      onHello: () =>
+        new Promise<void>((resolve) => {
+          finish = resolve;
+        }),
+    });
+    const starting = protocol.handleMessage({ kind: contract.frames.hello, protocolVersion: contract.protocolVersion });
+    protocol.close();
+    finish();
+    await starting;
+    expect(written).toEqual([]);
+    expect(protocol.isReady()).toBe(false);
+  });
+
   it('performs hello negotiation and correlates RPC responses', async () => {
     const written: any[] = [];
     const protocol = createNativeHostProtocol({ write: async (frame: unknown) => written.push(frame) });
