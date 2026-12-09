@@ -7,7 +7,7 @@ import {
   startFeishuOAuthAttempt,
   type FeishuOAuthConfigInput,
 } from '@services/sync/feishu/auth/oauth';
-import { getFeishuOAuthToken } from '@services/sync/feishu/auth/token-store';
+import { FEISHU_REAUTH_REQUIRED_MESSAGE, getFeishuOAuthToken } from '@services/sync/feishu/auth/token-store';
 import { getFeishuPathConfig, saveFeishuPathConfig } from '@services/sync/feishu/settings-store';
 
 type AnyRouter = {
@@ -40,10 +40,14 @@ function pickFeishuOAuthConfigInput(message: any): FeishuOAuthConfigInput {
 export function registerFeishuSettingsHandlers(router: AnyRouter, deps: Deps) {
   router.register(FEISHU_MESSAGE_TYPES.GET_AUTH_STATUS, async () => {
     const [token, attempt] = await Promise.all([getFeishuOAuthToken(), getFeishuOAuthAttemptSummary()]);
+    const legacyConnection = !!token?.accessToken && !token.refreshToken;
+    const errorMessage =
+      attempt.errorMessage || (legacyConnection && !attempt.pending ? FEISHU_REAUTH_REQUIRED_MESSAGE : '');
     return router.ok({
-      connected: !!token?.accessToken,
+      connected: !!token?.accessToken && !!token.refreshToken,
       pending: attempt.pending,
-      errorPresent: attempt.errorPresent,
+      errorPresent: attempt.errorPresent || !!errorMessage,
+      ...(errorMessage ? { errorMessage } : {}),
     });
   });
 

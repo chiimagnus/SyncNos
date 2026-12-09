@@ -31,7 +31,8 @@ vi.mock('@services/sync/sync-provider-gate', () => ({
 vi.mock('@services/sync/notion/auth/token-store', () => ({
   getNotionConnectionToken: mocks.getNotionConnectionToken,
 }));
-vi.mock('@services/sync/feishu/auth/token-store', () => ({
+vi.mock('@services/sync/feishu/auth/token-store', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@services/sync/feishu/auth/token-store')>()),
   getFeishuOAuthToken: mocks.getFeishuOAuthToken,
 }));
 vi.mock('@services/sync/feishu/auth/oauth', () => ({
@@ -147,7 +148,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   mocks.ensureSyncProviderEnabled.mockResolvedValue(null);
   mocks.getNotionConnectionToken.mockResolvedValue({ accessToken: 'notion-token' });
-  mocks.getFeishuOAuthToken.mockResolvedValue({ accessToken: 'feishu-token' });
+  mocks.getFeishuOAuthToken.mockResolvedValue({ accessToken: 'feishu-token', refreshToken: 'feishu-refresh' });
   mocks.startFeishuOAuthAttempt.mockResolvedValue({ state: 'feishu-state' });
   mocks.getFeishuOAuthAttemptSummary.mockResolvedValue({ pending: false, errorPresent: false });
   mocks.getFeishuOAuthConfigSummary.mockResolvedValue({
@@ -211,6 +212,17 @@ describe('background sync ownership admission', () => {
 
     const afterFailure = await harness.router.dispatch({ type: OBSIDIAN_MESSAGE_TYPES.GET_SYNC_STATUS });
     expect(afterFailure).toMatchObject({ ok: true, data: { provider: 'obsidian', active: false, job: null } });
+  });
+
+  it('rejects sync admission for a legacy access-only Feishu connection', async () => {
+    mocks.getFeishuOAuthToken.mockResolvedValue({ accessToken: 'legacy-access', refreshToken: '' });
+    const harness = createHarness(null, null);
+    const response = await harness.router.dispatch({
+      type: FEISHU_MESSAGE_TYPES.SYNC_CONVERSATIONS,
+      conversationIds: [1],
+    });
+    expect(response).toMatchObject({ ok: false, error: { message: expect.stringContaining('offline_access') } });
+    expect(harness.sync.feishu).not.toHaveBeenCalled();
   });
 
   it('keeps liveness independent from a durable running snapshot age', async () => {
@@ -340,6 +352,25 @@ describe('Feishu destructive settings ownership', () => {
       },
     };
   }
+
+  it('reports legacy access-only Feishu connections as requiring reauthorization', async () => {
+    const harness = createFeishuSettingsHarness();
+    mocks.getFeishuOAuthToken.mockResolvedValue({ accessToken: 'LEGACY_SECRET', refreshToken: '' });
+    const status = await harness.router.dispatch({ type: FEISHU_MESSAGE_TYPES.GET_AUTH_STATUS });
+    expect(status).toMatchObject({
+      ok: true,
+      data: {
+        connected: false,
+        pending: false,
+        errorPresent: true,
+        errorMessage: expect.stringContaining('offline_access'),
+      },
+    });
+    expect(JSON.stringify(status)).not.toContain('LEGACY_SECRET');
+    mocks.getFeishuOAuthAttemptSummary.mockResolvedValue({ pending: true, errorPresent: false });
+    const pending = await harness.router.dispatch({ type: FEISHU_MESSAGE_TYPES.GET_AUTH_STATUS });
+    expect(pending).toMatchObject({ ok: true, data: { connected: false, pending: true, errorPresent: false } });
+  });
 
   it('registers safe auth status plus owner START/SAVE routes without exposing token secrets', async () => {
     const harness = createFeishuSettingsHarness();

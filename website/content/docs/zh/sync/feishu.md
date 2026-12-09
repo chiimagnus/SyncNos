@@ -1,46 +1,125 @@
 ---
 title: 飞书
-description: 配置飞书应用，并把 SyncNos 内容同步到飞书云文档。
+description: 使用自己的飞书应用，将 AI 对话、网页文章和视频脚本同步到飞书云文档。
 ---
+
+SyncNos 使用你自己的飞书应用，将内容保存到你的飞书云文档。
+推荐直接填写 App ID 和 App Secret，将代理地址留空。按下面四步操作即可，无需部署服务器。
+如果已有用于 SyncNos 的飞书应用，直接复用，不必重新创建。
 
 ## 1. 创建飞书应用
 
-在飞书开放平台创建**企业自建应用**，记下 **App ID**，并配置重定向地址：
+1. 打开[飞书开放平台开发者后台](https://open.feishu.cn/app)，登录你要同步内容的飞书账号。
+2. 点击 **创建企业自建应用**，填写应用名称（例如 `SyncNos`）和描述，选择图标并创建。
+   已有应用则点击其名称进入管理页面。
+3. 在左侧打开 **凭证与基础信息**。找到 **App ID**（以 `cli_` 开头的应用标识）和
+   **App Secret**（应用密钥）。稍后需要将两者分别复制到 SyncNos。
+
+App Secret 相当于应用的密码，请勿公开分享、截图或发送给他人。
+
+## 2. 配置权限和回调地址
+
+### 开通用户身份权限
+
+SyncNos 以你的飞书账号身份创建和更新文档，因此以下四项都必须是 **用户身份权限（user_access_token）**，
+仅开通同名的应用身份权限是不够的。
+
+打开 **权限管理 → 开通权限**，切换到 **用户身份权限**，按权限标识搜索并勾选以下各项：
+
+| 权限标识 | 用途 |
+| --- | --- |
+| `docx:document` | 创建及编辑新版文档 |
+| `docx:document.block:convert` | 转换文本为云文档块 |
+| `drive:drive` | 在你的云空间中查找和创建同步文件夹 |
+| `offline_access` | 持续访问已授权的数据，使 SyncNos 能自动续期而不必频繁重新连接 |
+
+也可以在 **权限管理 → 批量处理 → 批量导入/导出权限 → 导入** 中粘贴以下 JSON，
+点击 **下一步，确认新增权限 → 申请开通**。此操作不会删除已有权限。
+
+```json
+{
+  "scopes": {
+    "tenant": [],
+    "user": ["docx:document", "docx:document.block:convert", "drive:drive", "offline_access"]
+  }
+}
+```
+
+返回权限列表，确认四项均为 **用户身份**、**已开通**。
+
+### 设置重定向 URL
+
+打开 **安全设置 → 重定向 URL → 添加**，粘贴并保存下面的完整地址（包括末尾的 `/`）：
 
 ```text
 https://chiimagnus.github.io/SyncNos/syncnos-oauth/callback/
 ```
 
-添加权限：
+这是在飞书同意授权后返回 SyncNos 的地址，不是代理地址，不要填入插件的 **代理 URL（Worker）**。
 
-```text
-docx:document
-docx:document.block:convert
-drive:drive
-```
+### 发布应用
 
-修改权限后需要重新授权。
+打开 **版本管理与发布**。如果还有未发布的修改，创建并提交新版本，按后台提示完成审核和发布。
+确认应用已启用、修改均已发布后，再去 SyncNos 连接。
+组织要求管理员审核时，需要等待管理员批准。
 
-## 2. 选择连接方式
+## 3. 在 SyncNos 中连接飞书
 
-- **Proxy**：部署仓库提供的
-  [OAuth Worker](https://github.com/chiimagnus/SyncNos/tree/main/cloudflare-workers/syncnos-feishu-oauth)，填写 Proxy URL，Client Secret 留空。
-- **Direct**：填写 Client Secret，Proxy URL 留空。
+打开 **设置 → 飞书**，开启 **同步到飞书**，先保持 **自动同步** 关闭。
+如果是更换应用或连接方式，先在 **账户** 一栏点击 **断开连接**。
+在 **授权** 一栏填写：
 
-## 3. 连接 SyncNos
+| SyncNos 中的字段 | 填写内容 |
+| --- | --- |
+| **App ID（Client ID）** | 飞书「凭证与基础信息」中的 App ID |
+| **App Secret（Client Secret）** | 同一应用的 App Secret |
+| **代理 URL（Worker）** | 留空；如果已有地址，清空它 |
 
-在 **SyncNos → 设置 → 飞书** 中：
+按 Enter 或离开输入框保存。在上方 **账户** 一栏点击 **连接**，在打开的飞书页面完成授权，
+返回 SyncNos，确认账户状态显示 **已连接**。
 
-1. 填写 App ID。
-2. 填写 Proxy URL 或 Client Secret。
-3. 点击 **Connect** 完成授权。
-4. 选择需要的目标文件夹。
-5. 手动同步一次确认结果。
+这种方式称为直连：SyncNos 在浏览器本地保存应用密钥，直接向飞书申请和刷新授权凭据。
+无需额外部署任何服务。请妥善保管密钥及包含凭据的[备份](/docs/export-backup/#backup)。
 
-确认正常后再按需开启自动同步。
+## 4. 选择文件夹并同步
+
+在 **设置 → 飞书 → 文件夹** 中，可以保留默认值，也可以填写你希望使用的文件夹名称：
+
+| SyncNos 中的字段 | 默认文件夹 |
+| --- | --- |
+| **AI 对话文件夹** | `SyncNos-AIChats` |
+| **网页剪藏文件夹** | `SyncNos-WebArticles` |
+| **视频脚本文件夹** | `SyncNos-Videos` |
+
+文件夹路径相对于飞书云空间根目录，支持 `资料/AI` 这样的多级目录。首次同步时会自动创建缺少的文件夹。
+按 Enter 或离开输入框保存。已同步的文档不会因为修改文件夹设置而自动搬迁。
+
+回到 SyncNos 的内容列表，勾选一条内容，点击 **同步到 → 飞书**（只有飞书一个同步目标时直接点击 **飞书**）。
+同步成功后，在飞书云文档中打开相应文件夹，确认标题和正文都正确。
+确认手动同步正常后，再按需开启 **自动同步**。
+
+再次同步同一条内容时，SyncNos 会更新对应的云文档；请先保存你在飞书中手动做的修改。
+
+## 进阶：使用授权代理（可选）
+
+前面的直连方式已经足够。如果希望把 App Secret 留在自己控制的服务器，而不是保存在浏览器中，才需要授权代理。
+这里的代理不是 VPN 或系统网络代理，而是专门负责向飞书申请和刷新授权凭据的服务；正文仍由 SyncNos 直接同步到飞书。
+
+可以部署仓库中的 [Cloudflare Worker](https://github.com/chiimagnus/SyncNos/tree/main/cloudflare-workers/syncnos-feishu-oauth)：
+将 Worker 的 `FEISHU_CLIENT_ID` 设为自己的 App ID，并将 `FEISHU_CLIENT_SECRET` 作为 Worker Secret 保存，
+不要把密钥写入公开配置或源码。部署完成后，如果 SyncNos 已连接，先点击 **断开连接**。
+在 **授权** 一栏填写同一个 App ID，
+清除 **App Secret（Client Secret）**（若已保存，点击 **重置**），
+在 **代理 URL（Worker）** 中填写 Worker 的 HTTPS 地址加上 `/feishu/oauth/exchange`，再重新连接。
+请只使用自己控制或信任的授权代理。
 
 ## 遇到问题
 
-- `401` / `403`：检查应用权限并重新授权。
-- 无法授权：检查 App ID、Redirect URI、应用发布状态和连接方式。
-- 同步失败：修复配置后重新同步；本地内容不会丢失。
+- **缺少刷新令牌（`refresh token missing`）**：检查 `offline_access` 是否为已开通的用户身份权限，
+  发布应用修改并更新 SyncNos。如果仍显示已连接，先点击 **断开连接**，再点击 **连接**。无需重置飞书应用密钥。
+- **授权过期或被撤销**：点击 **连接** 重新授权。断开连接不会删除本地内容或已同步文档。
+- **连接失败**：核对 App ID、App Secret 或代理地址是否属于同一应用，重定向 URL 是否完全一致，以及应用是否已发布。
+- **连接成功但同步失败（`401` / `403` 或云空间权限错误）**：检查四项用户身份权限及目标文件夹的访问权限，
+  重新授权后再次同步。
+
+同步失败不会删除本地内容。

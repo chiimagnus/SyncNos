@@ -4,6 +4,7 @@ import { webNavigationOnCommittedAddListener } from '@platform/webext/web-naviga
 import { createSecureOAuthState, isExactOAuthRedirect } from '@services/sync/oauth-guard';
 import {
   FEISHU_OAUTH_TOKEN_KEY,
+  FEISHU_REAUTH_REQUIRED_MESSAGE,
   getFeishuOAuthToken,
   type FeishuOAuthTokenV1,
 } from '@services/sync/feishu/auth/token-store';
@@ -25,6 +26,14 @@ const KEY_CLIENT_SECRET = 'feishu_oauth_client_secret';
 const KEY_TOKEN_EXCHANGE_PROXY_URL = 'feishu_oauth_token_exchange_proxy_url';
 const KEY_PENDING_STATE = 'feishu_oauth_pending_state';
 const KEY_LAST_ERROR = 'feishu_oauth_last_error';
+
+const FEISHU_REFRESH_REJECTED_MESSAGE = 'Feishu refresh token expired or was revoked. Please connect again.';
+
+class FeishuRefreshRejectedError extends Error {
+  constructor() {
+    super(FEISHU_REFRESH_REJECTED_MESSAGE);
+  }
+}
 
 let authMutationQueue: Promise<void> = Promise.resolve();
 
@@ -58,7 +67,7 @@ export function getFeishuOAuthDefaults(): FeishuOAuthDefaults {
     authorizationUrl: 'https://accounts.feishu.cn/open-apis/authen/v1/authorize',
     redirectUri: 'https://chiimagnus.github.io/SyncNos/syncnos-oauth/callback/',
     responseType: 'code',
-    scope: 'docx:document docx:document.block:convert drive:drive',
+    scope: 'docx:document docx:document.block:convert drive:drive offline_access',
   };
 }
 
@@ -124,11 +133,19 @@ export async function getFeishuOAuthConfigSummary(): Promise<FeishuOAuthConfigSu
   return toSafeConfigSummary(await readAuthConfig());
 }
 
-export async function getFeishuOAuthAttemptSummary(): Promise<{ pending: boolean; errorPresent: boolean }> {
+export async function getFeishuOAuthAttemptSummary(): Promise<{
+  pending: boolean;
+  errorPresent: boolean;
+  errorMessage?: string;
+}> {
   const values = await storageGet([KEY_PENDING_STATE, KEY_LAST_ERROR]);
+  const error = safeString(values?.[KEY_LAST_ERROR]);
   return {
     pending: !!safeString(values?.[KEY_PENDING_STATE]),
-    errorPresent: !!safeString(values?.[KEY_LAST_ERROR]),
+    errorPresent: !!error,
+    ...([FEISHU_REAUTH_REQUIRED_MESSAGE, FEISHU_REFRESH_REJECTED_MESSAGE].includes(error)
+      ? { errorMessage: error }
+      : {}),
   };
 }
 
@@ -281,11 +298,22 @@ async function fetchOAuthJson(
     try {
       const response = await (fetchImpl === fetch ? fetchWithTimeout(url, init, 12_000) : fetchImpl(url, init));
       const text = await response.text();
+      let json: any = null;
+      try {
+        json = text ? JSON.parse(text) : null;
+      } catch (error) {
+        if (response.ok) throw error;
+      }
+      if ([20026, 20037, 20064, 20073].includes(Number(json?.code))) throw new FeishuRefreshRejectedError();
       if (!response.ok) throw toError(`token exchange failed: HTTP ${response.status} ${text}`);
-      const json = text ? JSON.parse(text) : null;
       const normalized = normalizeOAuthTokenResponse(json);
-      if (!normalized?.access_token) throw toError('token exchange failed: missing access_token');
-      return normalized;
+      const accessToken = safeString(normalized?.access_token);
+      const refreshToken = safeString(normalized?.refresh_token);
+      const expiresIn = normalized?.expires_in;
+      if (!accessToken) throw toError('token exchange failed: missing access_token');
+      if (!refreshToken) throw toError(FEISHU_REAUTH_REQUIRED_MESSAGE);
+      if (expiresIn == null || expiresIn <= 0) throw toError('token exchange failed: invalid expires_in');
+      return { access_token: accessToken, refresh_token: refreshToken, expires_in: expiresIn };
     } catch (error) {
       lastError = error;
       const message = String((error as any)?.message || error || '');
@@ -394,12 +422,11 @@ export async function handleFeishuOAuthCallbackNavigation(
     return true;
   }
 
-  const expiresInSeconds = Number(tokenJson.expires_in) || 0;
   const nowMs = now();
   const token: FeishuOAuthTokenV1 = {
-    accessToken: safeString(tokenJson.access_token),
-    refreshToken: safeString(tokenJson.refresh_token),
-    expiresAt: expiresInSeconds > 0 ? nowMs + expiresInSeconds * 1000 : nowMs,
+    accessToken: tokenJson.access_token,
+    refreshToken: tokenJson.refresh_token,
+    expiresAt: nowMs + tokenJson.expires_in * 1000,
     createdAt: nowMs,
   };
 
@@ -450,7 +477,7 @@ async function refreshTokenOverNetwork(
   { fetchImpl = fetch }: { fetchImpl?: typeof fetch } = {},
 ) {
   const refreshToken = safeString(current.refreshToken);
-  if (!refreshToken) throw new Error('Feishu refresh token missing');
+  if (!refreshToken) throw new Error(FEISHU_REAUTH_REQUIRED_MESSAGE);
 
   if (config.clientSecret) {
     if (!config.clientId) throw new Error('Feishu OAuth client id not configured');
@@ -498,17 +525,22 @@ export async function refreshFeishuOAuthToken(
   if (precheck.kind === 'current') return precheck.token;
 
   const capturedConfig = precheck.config;
-  const tokenJson = await refreshTokenOverNetwork(current, capturedConfig, { fetchImpl });
-  const accessToken = safeString(tokenJson.access_token);
-  if (!accessToken) throw new Error('token refresh failed: missing access_token');
-  const nowMs = now();
-  const expiresInSeconds = Number(tokenJson.expires_in) || 0;
-  const next: FeishuOAuthTokenV1 = {
-    accessToken,
-    refreshToken: safeString(tokenJson.refresh_token) || safeString(current.refreshToken),
-    expiresAt: expiresInSeconds > 0 ? nowMs + expiresInSeconds * 1000 : nowMs,
-    createdAt: nowMs,
-  };
+  const result = await refreshTokenOverNetwork(current, capturedConfig, { fetchImpl }).then(
+    (tokenJson) => {
+      const nowMs = now();
+      const token: FeishuOAuthTokenV1 = {
+        accessToken: tokenJson.access_token,
+        refreshToken: tokenJson.refresh_token,
+        expiresAt: nowMs + tokenJson.expires_in * 1000,
+        createdAt: nowMs,
+      };
+      return { kind: 'refreshed' as const, token };
+    },
+    (error: unknown) => {
+      if (!(error instanceof FeishuRefreshRejectedError)) throw error;
+      return { kind: 'rejected' as const, error };
+    },
+  );
 
   return enqueueAuthMutation(async () => {
     const durable = await getFeishuOAuthToken();
@@ -522,8 +554,13 @@ export async function refreshFeishuOAuthToken(
       throw new Error('feishu_oauth_refresh_stale_config');
     }
 
-    await storageSet({ [FEISHU_OAUTH_TOKEN_KEY]: next });
-    return next;
+    if (result.kind === 'rejected') {
+      await storageRemove([FEISHU_OAUTH_TOKEN_KEY]);
+      if (!(await readPendingState())) await storageSet({ [KEY_LAST_ERROR]: FEISHU_REFRESH_REJECTED_MESSAGE });
+      throw result.error;
+    }
+    await storageSet({ [FEISHU_OAUTH_TOKEN_KEY]: result.token });
+    return result.token;
   });
 }
 
@@ -531,15 +568,15 @@ export async function resolveFeishuAccessToken(
   options: { fetchImpl?: typeof fetch; now?: () => number } = {},
 ): Promise<string> {
   const token = await getFeishuOAuthToken();
-  if (!token || !safeString(token.accessToken)) throw new Error('Feishu is not connected');
+  if (!token?.accessToken) throw new Error('Feishu is not connected');
+  if (!token.refreshToken) throw new Error(FEISHU_REAUTH_REQUIRED_MESSAGE);
   const now = options.now?.() ?? Date.now();
   const expiresAt = Number(token.expiresAt) || 0;
   if (!expiresAt || expiresAt - now > 45_000) return safeString(token.accessToken);
 
   const refreshed = await refreshFeishuOAuthToken(token, options);
-  const accessToken = safeString(refreshed.accessToken);
-  if (!accessToken) throw new Error('Feishu is not connected');
-  return accessToken;
+  if (!refreshed.refreshToken) throw new Error(FEISHU_REAUTH_REQUIRED_MESSAGE);
+  return refreshed.accessToken;
 }
 
 export function setupFeishuOAuthNavigationListener(): void {

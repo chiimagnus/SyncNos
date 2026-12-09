@@ -26,6 +26,7 @@ in your browser's extension shortcut settings.
 Check the destination connection and permissions, then retry. Local content will not be deleted.
 See [Sync](/docs/en/sync/) for setup instructions.
 If Notion authorization fails or a destination page is missing, see [Notion](/docs/en/sync/notion/).
+If Feishu reports a missing refresh token, authorization failure, or cloud space permission error, see [Feishu troubleshooting](/docs/en/sync/feishu/#troubleshoot).
 For file path conflicts, see [Obsidian](/docs/en/sync/obsidian/#note-migration-and-conflicts)
 or [GitHub](/docs/en/sync/github/#file-migration-and-conflicts).
 
