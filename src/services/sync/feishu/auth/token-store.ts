@@ -1,6 +1,8 @@
 import { storageGet, storageSet } from '@platform/storage/local';
 
 export const FEISHU_OAUTH_TOKEN_KEY = 'feishu_oauth_token_v1';
+export const FEISHU_REAUTH_REQUIRED_MESSAGE =
+  'Feishu refresh token missing. Enable offline_access in Feishu, publish the app, and connect again.';
 
 export type FeishuOAuthTokenV1 = {
   accessToken: string;
@@ -24,7 +26,7 @@ export function parseFeishuOAuthToken(value: unknown): FeishuOAuthTokenV1 | null
 
 export async function getFeishuOAuthToken(): Promise<FeishuOAuthTokenV1 | null> {
   const res = await storageGet([FEISHU_OAUTH_TOKEN_KEY]);
-  return (res?.[FEISHU_OAUTH_TOKEN_KEY] as FeishuOAuthTokenV1 | null) ?? null;
+  return parseFeishuOAuthToken(res?.[FEISHU_OAUTH_TOKEN_KEY]);
 }
 
 export async function replaceFeishuOAuthToken(value: unknown): Promise<FeishuOAuthTokenV1> {

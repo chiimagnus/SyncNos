@@ -676,12 +676,16 @@ export function useSettingsSceneController(args: UseSettingsSceneControllerArgs)
   }, [readNotionAuthStatus]);
 
   const refreshFeishuAuthFromStorageSignal = useCallback(async () => {
+    const observationAtStart = feishuAuthObservationRevisionRef.current;
     try {
-      await readFeishuAuthStatus();
+      const status = await readFeishuAuthStatus();
+      if (!status || feishuAuthObservationRevisionRef.current !== observationAtStart) return;
+      const error = status.errorMessage || (status.errorPresent === false ? '' : feishuLastErrorRef.current);
+      if (error !== feishuLastErrorRef.current) applyFeishuErrorStorageObservation(error);
     } catch (_error) {
       // A token storage change is only a wake signal. Preserve the last-good safe status on read failure.
     }
-  }, [readFeishuAuthStatus]);
+  }, [applyFeishuErrorStorageObservation, readFeishuAuthStatus]);
 
   const clearError = useCallback(() => {
     setError(null);
@@ -896,7 +900,7 @@ export function useSettingsSceneController(args: UseSettingsSceneControllerArgs)
     setFeishuClientSecretDirty(false);
     if (feishuAuthObservationRevisionRef.current === feishuAuthObservationAtStart) {
       const pending = feishuAuthStatus?.pending === true ? 'pending' : '';
-      const lastError = feishuAuthStatus?.errorPresent === true ? 'error' : '';
+      const lastError = feishuAuthStatus?.errorMessage || (feishuAuthStatus?.errorPresent === true ? 'error' : '');
       feishuPendingStateRef.current = pending;
       feishuLastErrorRef.current = lastError;
       setFeishuPendingState(pending);

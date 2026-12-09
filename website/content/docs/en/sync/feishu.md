@@ -18,9 +18,11 @@ Add these permissions:
 docx:document
 docx:document.block:convert
 drive:drive
+offline_access
 ```
 
-Re-authorize SyncNos after changing permissions.
+`offline_access` is required to refresh access credentials automatically. In Security Settings,
+allow refreshing `user_access_token` if the toggle is present, publish the app, then re-authorize SyncNos.
 
 ## 2. Choose a connection method
 
@@ -42,6 +44,8 @@ Enable auto-sync only after the connection works.
 
 ## Troubleshoot
 
+- `refresh token missing`: enable `offline_access`, publish the Feishu app, update SyncNos, and connect again. There is no need to reset the App Secret.
+- Expired or revoked refresh token: connect to Feishu again.
 - `401` / `403`: check app permissions and authorize again.
 - Authorization fails: check App ID, Redirect URI, app publication state, and connection method.
 - Sync fails: fix the configuration and retry; local content remains safe.

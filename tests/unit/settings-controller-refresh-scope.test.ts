@@ -82,7 +82,7 @@ let dom: JSDOM | null = null;
 let storageState: Record<string, unknown> = {};
 let storageListener: StorageListener | null = null;
 let notionStatus: { connected: boolean; workspaceName: string } = { connected: false, workspaceName: '' };
-let feishuStatus: { connected: boolean; pending?: boolean; errorPresent?: boolean } = {
+let feishuStatus: { connected: boolean; pending?: boolean; errorPresent?: boolean; errorMessage?: string } = {
   connected: false,
   pending: false,
   errorPresent: false,
@@ -627,6 +627,27 @@ describe('Settings scoped refresh', () => {
     expect(callsOf('obsidianGetSettings')).toHaveLength(baseline.obsidian);
     expect(callsOf('githubGetSettings')).toHaveLength(baseline.github);
     expect(storageMocks.get).toHaveBeenCalledTimes(baseline.storage);
+  });
+
+  it('updates the Feishu reauthorization hint immediately after a token storage wake', async () => {
+    await renderController();
+    feishuStatus = {
+      connected: false,
+      pending: false,
+      errorPresent: true,
+      errorMessage: 'Enable offline_access and reconnect.',
+    };
+    dispatchStorage({ feishu_oauth_token_v1: { newValue: { accessToken: 'legacy', refreshToken: '' } } });
+    await flushReact();
+    expect(latestSnapshot!.feishuConnected).toBe(false);
+    expect(latestSnapshot!.feishuLastError).toBe('Enable offline_access and reconnect.');
+    expect(latestSnapshot!.feishuStatusText).toBe('statusError');
+
+    feishuStatus = { connected: true, pending: false, errorPresent: false };
+    dispatchStorage({ feishu_oauth_token_v1: { newValue: { accessToken: 'new', refreshToken: 'refresh' } } });
+    await flushReact();
+    expect(latestSnapshot!.feishuConnected).toBe(true);
+    expect(latestSnapshot!.feishuLastError).toBe('');
   });
 
   it('pending and error wakes apply directly without runtime reads and terminate current waiting when terminal', async () => {

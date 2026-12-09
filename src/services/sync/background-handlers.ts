@@ -9,7 +9,7 @@ import type { createSiyuanSyncOrchestrator } from '@services/sync/siyuan/siyuan-
 import { getSiyuanSettings, saveSiyuanSettings } from '@services/sync/siyuan/settings-store';
 import { getNotionConnectionToken } from '@services/sync/notion/auth/token-store';
 import { requireNotionParentPageId } from '@services/sync/notion/settings-store';
-import { getFeishuOAuthToken } from '@services/sync/feishu/auth/token-store';
+import { FEISHU_REAUTH_REQUIRED_MESSAGE, getFeishuOAuthToken } from '@services/sync/feishu/auth/token-store';
 import { ensureSyncProviderEnabled } from '@services/sync/sync-provider-gate';
 import { normalizeSyncConversationIds } from '@services/sync/sync-conversation-ids';
 import { createSyncJobId } from '@services/sync/sync-job-lifecycle';
@@ -229,6 +229,7 @@ export function registerSyncHandlers(router: AnyRouter, deps: Deps) {
       const instanceId = deps.getInstanceId();
       const token = await getFeishuOAuthToken().catch(() => null);
       if (!token?.accessToken) return router.err('feishu not connected');
+      if (!token.refreshToken) return router.err(FEISHU_REAUTH_REQUIRED_MESSAGE);
 
       const jobId = createSyncJobId();
       const run = deps.feishuSyncOrchestrator.syncConversations({ conversationIds, instanceId, jobId });

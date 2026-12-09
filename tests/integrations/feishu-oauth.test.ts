@@ -7,6 +7,7 @@ import {
   getFeishuOAuthDefaults,
   handleFeishuOAuthCallbackNavigation,
   refreshFeishuOAuthToken,
+  resolveFeishuAccessToken,
   saveFeishuOAuthConfig,
   startFeishuOAuthAttempt,
 } from '@services/sync/feishu/auth/oauth';
@@ -192,6 +193,7 @@ describe('Feishu OAuth owner', () => {
       'https://chiimagnus.github.io/SyncNos/syncnos-oauth/callback/',
     );
     expect(opened.searchParams.get('state')).toBe(started.state);
+    expect(opened.searchParams.get('scope')?.split(' ')).toContain('offline_access');
   });
 
   it('exposes safe config/attempt summaries without raw secret, state, or error text', async () => {
@@ -289,6 +291,31 @@ describe('Feishu OAuth owner', () => {
     });
     expect(chromeMock.__tabsRemoved).toEqual([9]);
   });
+
+  it.each([
+    ['direct', { clientSecret: 'app-secret', tokenExchangeProxyUrl: '' }],
+    ['proxy', { clientSecret: '', tokenExchangeProxyUrl: 'https://worker.example.com/exchange' }],
+  ] as const)(
+    'rejects a non-refreshable %s authorization without replacing the existing token',
+    async (_mode, config) => {
+      seedAuthConfig(config);
+      const previous = token('previous');
+      chromeMock.__store[TOKEN_KEY] = previous;
+      const { state } = await startFeishuOAuthAttempt();
+
+      await expect(
+        handleFeishuOAuthCallbackNavigation(
+          { url: `${getFeishuOAuthDefaults().redirectUri}?code=code-1&state=${state}`, tabId: 9 },
+          { fetchImpl: vi.fn(async () => jsonResponse({ access_token: 'short-lived', expires_in: 7200 })) as any },
+        ),
+      ).resolves.toBe(true);
+
+      expect(chromeMock.__store[TOKEN_KEY]).toEqual(previous);
+      expect(chromeMock.__store[PENDING_KEY]).toBe('');
+      expect(chromeMock.__store[ERROR_KEY]).toContain('offline_access');
+      expect(chromeMock.__tabsRemoved).toEqual([]);
+    },
+  );
 
   it('does not persist a token or close the callback tab when the terminal success snapshot fails', async () => {
     seedAuthConfig();
@@ -654,6 +681,65 @@ describe('Feishu token refresh owner', () => {
     const refreshed = await refreshFeishuOAuthToken(expected, { fetchImpl: secondFetch as any, now: () => 2000 });
     expect(refreshed).toMatchObject({ accessToken: 'fresh-result', refreshToken: 'fresh-refresh', expiresAt: 122000 });
     expect(chromeMock.__store[TOKEN_KEY]).toEqual(refreshed);
+  });
+
+  it('rejects a legacy access-only token before even its access token expires', async () => {
+    chromeMock.__store[TOKEN_KEY] = { ...token('legacy', ''), expiresAt: 120000 };
+    const fetchImpl = vi.fn();
+    await expect(resolveFeishuAccessToken({ fetchImpl: fetchImpl as any, now: () => 1000 })).rejects.toThrow(
+      'offline_access',
+    );
+    expect(fetchImpl).not.toHaveBeenCalled();
+    expect(chromeMock.__store[TOKEN_KEY]).toMatchObject({ accessToken: 'legacy' });
+  });
+
+  it('never silently reuses a consumed refresh token if the response omits its replacement', async () => {
+    seedAuthConfig();
+    const previous = token('old');
+    chromeMock.__store[TOKEN_KEY] = previous;
+    const fetchImpl = vi.fn(async () => jsonResponse({ access_token: 'new-access', expires_in: 7200 }));
+
+    await expect(refreshFeishuOAuthToken(previous, { fetchImpl: fetchImpl as any })).rejects.toThrow('offline_access');
+    expect(chromeMock.__store[TOKEN_KEY]).toEqual(previous);
+  });
+
+  it.each([
+    ['direct', { clientSecret: 'app-secret', tokenExchangeProxyUrl: '' }],
+    ['proxy', { clientSecret: '', tokenExchangeProxyUrl: 'https://worker.example.com/exchange' }],
+  ] as const)('persists successive rotated refresh tokens via %s', async (_mode, config) => {
+    seedAuthConfig(config);
+    const { state } = await startFeishuOAuthAttempt();
+    const fetchImpl = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse({ access_token: 'access-1', refresh_token: 'refresh-1', expires_in: 60 }))
+      .mockResolvedValueOnce(jsonResponse({ access_token: 'access-2', refresh_token: 'refresh-2', expires_in: 60 }))
+      .mockResolvedValueOnce(jsonResponse({ access_token: 'access-3', refresh_token: 'refresh-3', expires_in: 60 }));
+
+    await handleFeishuOAuthCallbackNavigation(
+      { url: `${getFeishuOAuthDefaults().redirectUri}?code=code-1&state=${state}`, tabId: 9 },
+      { fetchImpl: fetchImpl as any, now: () => 1000 },
+    );
+    await expect(resolveFeishuAccessToken({ fetchImpl: fetchImpl as any, now: () => 1001 })).resolves.toBe('access-1');
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    await expect(resolveFeishuAccessToken({ fetchImpl: fetchImpl as any, now: () => 61000 })).resolves.toBe('access-2');
+    await expect(resolveFeishuAccessToken({ fetchImpl: fetchImpl as any, now: () => 121000 })).resolves.toBe(
+      'access-3',
+    );
+    for (const [index, expected] of [
+      [1, 'refresh-1'],
+      [2, 'refresh-2'],
+    ] as const) {
+      const [url, init] = fetchImpl.mock.calls[index];
+      const body = JSON.parse(init.body);
+      if (_mode === 'direct') {
+        expect(url).toBe('https://open.feishu.cn/open-apis/authen/v2/oauth/token');
+        expect(body).toMatchObject({ grant_type: 'refresh_token', refresh_token: expected });
+      } else {
+        expect(url).toBe('https://worker.example.com/refresh');
+        expect(body).toMatchObject({ refreshToken: expected });
+      }
+    }
+    expect(chromeMock.__store[TOKEN_KEY]).toMatchObject({ accessToken: 'access-3', refreshToken: 'refresh-3' });
   });
 
   it('commits a normal current-token refresh', async () => {
