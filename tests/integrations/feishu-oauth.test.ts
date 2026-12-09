@@ -742,6 +742,73 @@ describe('Feishu token refresh owner', () => {
     expect(chromeMock.__store[TOKEN_KEY]).toMatchObject({ accessToken: 'access-3', refreshToken: 'refresh-3' });
   });
 
+  it.each([
+    ['direct', 20026],
+    ['direct', 20037],
+    ['proxy', 20064],
+    ['proxy', 20073],
+  ] as const)('requires reauthorization after a definitive %s refresh rejection (%s)', async (mode, code) => {
+    const config =
+      mode === 'direct' ? {} : { clientSecret: '', tokenExchangeProxyUrl: 'https://worker.example.com/exchange' };
+    seedAuthConfig(config);
+    const previous = token('old');
+    chromeMock.__store[TOKEN_KEY] = previous;
+    chromeMock.__store.feishu_chat_folder = 'AIChats';
+    const fetchImpl = vi.fn(async () => jsonResponse({ code, error: 'invalid_grant' }, 400));
+
+    await expect(refreshFeishuOAuthToken(previous, { fetchImpl: fetchImpl as any })).rejects.toThrow('connect again');
+    expect(chromeMock.__store[TOKEN_KEY]).toBeUndefined();
+    expect(chromeMock.__store[CLIENT_ID_KEY]).toBe('app-id');
+    expect(chromeMock.__store.feishu_chat_folder).toBe('AIChats');
+    expect(await getFeishuOAuthAttemptSummary()).toMatchObject({
+      pending: false,
+      errorPresent: true,
+      errorMessage: expect.stringContaining('connect again'),
+    });
+  });
+
+  it('does not invalidate credentials after a transient refresh failure', async () => {
+    seedAuthConfig();
+    const previous = token('old');
+    chromeMock.__store[TOKEN_KEY] = previous;
+    const fetchImpl = vi.fn(async () => jsonResponse({ code: 20050, error: 'server_error' }, 500));
+    await expect(refreshFeishuOAuthToken(previous, { fetchImpl: fetchImpl as any })).rejects.toThrow('HTTP 500');
+    expect(chromeMock.__store[TOKEN_KEY]).toEqual(previous);
+    expect(chromeMock.__store[ERROR_KEY]).toBeUndefined();
+  });
+
+  it('cannot invalidate a newer token when a stale refresh is rejected', async () => {
+    seedAuthConfig();
+    const previous = token('old');
+    const newer = token('newer');
+    chromeMock.__store[TOKEN_KEY] = previous;
+    const network = deferred<any>();
+    const fetchImpl = vi.fn(() => network.promise);
+    const refresh = refreshFeishuOAuthToken(previous, { fetchImpl: fetchImpl as any });
+    await waitFor(() => fetchImpl.mock.calls.length === 1);
+    chromeMock.__store[TOKEN_KEY] = newer;
+    network.resolve(jsonResponse({ code: 20037, error: 'invalid_grant' }, 400));
+    await expect(refresh).resolves.toEqual(newer);
+    expect(chromeMock.__store[TOKEN_KEY]).toEqual(newer);
+    expect(chromeMock.__store[ERROR_KEY]).toBeUndefined();
+  });
+
+  it('does not terminate a pending reauthorization when its old refresh is rejected', async () => {
+    seedAuthConfig();
+    const previous = token('old');
+    chromeMock.__store[TOKEN_KEY] = previous;
+    const network = deferred<any>();
+    const fetchImpl = vi.fn(() => network.promise);
+    const refresh = refreshFeishuOAuthToken(previous, { fetchImpl: fetchImpl as any });
+    await waitFor(() => fetchImpl.mock.calls.length === 1);
+    const attempt = await startFeishuOAuthAttempt();
+    network.resolve(jsonResponse({ code: 20037, error: 'invalid_grant' }, 400));
+    await expect(refresh).rejects.toThrow('connect again');
+    expect(chromeMock.__store[TOKEN_KEY]).toBeUndefined();
+    expect(chromeMock.__store[PENDING_KEY]).toBe(attempt.state);
+    expect(chromeMock.__store[ERROR_KEY]).toBe('');
+  });
+
   it('commits a normal current-token refresh', async () => {
     const expected = token('old');
     chromeMock.__store[TOKEN_KEY] = expected;
