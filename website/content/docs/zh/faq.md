@@ -22,6 +22,7 @@ description: 采集、同步或快捷键遇到问题时，从这里查找解决�
 检查对应平台的连接与权限，再重新同步；本地内容不会因此删除。
 具体步骤见[同步说明](/docs/sync/)。
 Notion 授权服务不可用或找不到目标页面时，见 [Notion 连接与同步](/docs/sync/notion/)。
+飞书提示缺少刷新令牌、授权失败或没有云空间权限时，见[飞书配置与排障](/docs/sync/feishu/#遇到问题)。
 文件路径冲突时，见 [Obsidian](/docs/sync/obsidian/#笔记迁移与冲突) 或 [GitHub](/docs/sync/github/#文件迁移与冲突)。
 
 ## 更新与反馈
